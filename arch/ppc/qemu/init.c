@@ -364,8 +364,24 @@ entry(void)
 #endif
 
     if (!config_ok) {
-        printk("fw_cfg: ERROR: incompatible signature, version or machine ID "
-               "(version 0x%x, machine 0x%x)\n", temp, reported_id);
+        if (strncmp(buf, "QEMU", 4) != 0) {
+            printk("fw_cfg: ERROR: invalid signature at 0x%lx: "
+                   "%02x %02x %02x %02x (expected 51 45 4d 55)\n",
+                   (unsigned long)CONFIG_FW_CFG_ADDR,
+                   (unsigned int)(unsigned char)buf[0],
+                   (unsigned int)(unsigned char)buf[1],
+                   (unsigned int)(unsigned char)buf[2],
+                   (unsigned int)(unsigned char)buf[3]);
+        } else if (!(temp & 1)) {
+            printk("fw_cfg: ERROR: byte-stream interface unavailable "
+                   "(version 0x%x, required bit 0)\n", temp);
+        } else {
+            printk("fw_cfg: ERROR: unsupported machine ID 0x%x "
+                   "(version 0x%x, supported IDs 0 through %u)\n",
+                   (unsigned int)reported_id, temp,
+                   (unsigned int)(sizeof(known_arch) /
+                                  sizeof(known_arch[0]) - 1));
+        }
         for (;;) {
         }
     }
@@ -387,7 +403,8 @@ entry(void)
     initialize_forth();
     /* won't return */
 
-    printk("of_startup returned!\n");
+    printk("openbios: ERROR: Forth startup returned unexpectedly "
+           "(machine ID %u); stopping\n", (unsigned int)machine_id);
     for (;;) {
     }
 }
@@ -826,16 +843,17 @@ static const struct cpudef ppc_defs[] = {
 static const struct cpudef *
 id_cpu(void)
 {
-    unsigned int iu_version;
+    unsigned int pvr = mfpvr();
+    unsigned int iu_version = pvr & 0xffff0000;
     unsigned int i;
-
-    iu_version = mfpvr() & 0xffff0000;
 
     for (i = 0; i < sizeof(ppc_defs) / sizeof(struct cpudef); i++) {
         if (iu_version == ppc_defs[i].iu_version)
             return &ppc_defs[i];
     }
-    printk("Unknown cpu (pvr %x), freezing!\n", iu_version);
+    printk("openbios: ERROR: unsupported CPU PVR 0x%08x "
+           "(version 0x%08x, machine ID %u); stopping\n",
+           pvr, iu_version, (unsigned int)machine_id);
     for (;;) {
     }
 }
@@ -1317,7 +1335,9 @@ arch_of_init(void)
     case ARCH_MAC99:
     case ARCH_MAC99_U3:
         if (!(ph = find_dev("/rtas"))) {
-            printk("Warning: No /rtas node\n");
+            printk("openbios: WARNING: /rtas node missing on machine "
+                   "ID %u; RTAS properties not installed\n",
+                   (unsigned int)machine_id);
         } else {
             unsigned long size = 0x1000;
             while (size < (unsigned long)of_rtas_end - (unsigned long)of_rtas_start)
@@ -1418,7 +1438,9 @@ arch_of_init(void)
             fword("property");
             free(fw_boot_device);
         } else {
-            printk("warning: ignoring invalid fw_cfg bootorder\n");
+            printk("fw_cfg: WARNING: ignoring invalid bootorder "
+                   "(%u bytes); retaining NVRAM boot-device\n",
+                   (unsigned int)bootorder_sz);
         }
     }
     free(boot_device);

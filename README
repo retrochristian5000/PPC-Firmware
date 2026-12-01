@@ -54,6 +54,21 @@ I/O aperture and produce scan bytes. A loaded polling-only UPI-41 ROM
 does not yet provide host keyboard serial input. This option neither
 enables that input nor makes an unsupported PowerPC board bootable.
 
+Firmware diagnostics
+--------------------
+
+The PPC startup log distinguishes an invalid fw_cfg signature, missing
+byte-stream capability, unsupported machine ID and unsupported CPU PVR.
+Invalid bootorder metadata is reported with its length and leaves the
+NVRAM boot-device unchanged. Keyboard initialization reports controller
+type and device-tree address information, then identifies command
+timeouts by port, byte, phase and final status. Reset response failures
+include the expected byte and actual response or timeout status.
+Poll limits count register reads, not milliseconds. Routine empty
+keyboard polls remain quiet. The PPC debug console must be available
+to display these messages; failures before console initialization may
+still be invisible.
+
 How OpenBIOS works
 ------------------
 

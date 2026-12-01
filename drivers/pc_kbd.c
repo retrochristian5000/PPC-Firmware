@@ -59,24 +59,28 @@ static char last_key;
 
 #ifndef CONFIG_DRIVER_ATT_KBD
 /* Bound initialization and LED transactions even if the device is absent. */
-static int pc_kbd_wait_input(void)
+static int pc_kbd_wait_input(const char *phase, unsigned char val,
+			     unsigned int port)
 {
-	unsigned int i;
+	unsigned int i, status = 0;
 
 	for (i = 0; i < KBD_POLL_LIMIT; i++) {
-		if (!(inb(0x64) & 2))
+		status = inb(0x64);
+		if (!(status & 2))
 			return 1;
 	}
-	printk("pc_kbd: controller input buffer timeout\n");
+	printk("pc_kbd: ERROR: %s write 0x%02x to port 0x%02x: "
+	       "IBF still set (status port 0x64 = 0x%02x, %u polls)\n",
+	       phase, (unsigned int)val, port, status, KBD_POLL_LIMIT);
 	return 0;
 }
 
 static int pc_kbd_write(unsigned char val, unsigned int port)
 {
-	if (!pc_kbd_wait_input())
+	if (!pc_kbd_wait_input("before", val, port))
 		return 0;
 	outb(val, port);
-	return pc_kbd_wait_input();
+	return pc_kbd_wait_input("after", val, port);
 }
 
 static int pc_kbd_cmd(unsigned char cmd, unsigned char val)
@@ -92,12 +96,24 @@ static int pc_kbd_controller_cmd(unsigned char cmd, unsigned char val)
 /* Wait for actual output before reading a reset response. */
 static int pc_kbd_wait_response(unsigned char expected)
 {
-	unsigned int i;
+	unsigned int i, status = 0, actual;
 
 	for (i = 0; i < KBD_POLL_LIMIT; i++) {
-		if (inb(0x64) & 1)
-			return inb(0x60) == expected;
+		status = inb(0x64);
+		if (status & 1) {
+			actual = inb(0x60);
+			if (actual == expected)
+				return 1;
+			printk("pc_kbd: ERROR: reset response mismatch: "
+			       "port 0x60 = 0x%02x, expected 0x%02x "
+			       "(status 0x%02x)\n",
+			       actual, (unsigned int)expected, status);
+			return 0;
+		}
 	}
+	printk("pc_kbd: ERROR: reset response timeout: expected 0x%02x "
+	       "(status port 0x64 = 0x%02x, %u polls)\n",
+	       (unsigned int)expected, status, KBD_POLL_LIMIT);
 	return 0;
 }
 #endif
@@ -184,13 +200,16 @@ pc_kbd_reset(void)
 	    !pc_kbd_write(0xff, 0x60) ||
 	    !pc_kbd_wait_response(0xfa) ||
 	    !pc_kbd_wait_response(0xaa))
-		printk("pc_kbd: initialization incomplete\n");
+		printk("pc_kbd: WARNING: i8042 initialization incomplete; "
+		       "keyboard input may be unavailable\n");
 #else
 	/*
 	 * AT&T mode only reads the provisional scan-byte interface.
 	 * Do not send i8042 reset, translation, or keyboard LED commands
 	 * to an original UPI-41 controller.
 	 */
+	printk("pc_kbd: WARNING: UPI-41 polling mode: no reset or LED "
+	       "commands; serial input depends on the emulated controller\n");
 #endif
 }
 
@@ -244,6 +263,11 @@ ob_pc_kbd_init(const char *path, const char *kdev_name, const char *mdev_name,
 {
     phandle_t chosen, aliases;
     char nodebuff[128];
+
+    printk("pc_kbd: controller %s, parent %s, keyboard %s, "
+           "reg base 0x%llx, offset 0x%llx, IRQ %d\n",
+           KBD_CONTROLLER_NAME, path, kdev_name,
+           (unsigned long long)base, (unsigned long long)offset, kintr);
 
 #ifdef CONFIG_DRIVER_ATT_KBD
     mdev_name = NULL;

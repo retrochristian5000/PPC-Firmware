@@ -16,6 +16,17 @@
  * ****************************************************************** */
 
 #define SER_SIZE 8
+#define KBD_POLL_LIMIT 100000U
+
+/*
+ * Explicit build-time selection for a board exposing the AT&T UPI-41
+ * data/status interface. The default remains the PC i8042 driver.
+ */
+#ifdef CONFIG_DRIVER_ATT_KBD
+#define KBD_CONTROLLER_NAME "upi41"
+#else
+#define KBD_CONTROLLER_NAME "8042"
+#endif
 
 /*
  *  keyboard driver
@@ -46,23 +57,50 @@ static int key_lshift = 0, key_rshift = 0, key_caps = 0;
 
 static char last_key;
 
-static void pc_kbd_cmd(unsigned char cmd, unsigned char val)
+#ifndef CONFIG_DRIVER_ATT_KBD
+/* Bound initialization and LED transactions even if the device is absent. */
+static int pc_kbd_wait_input(void)
 {
-	outb(cmd, 0x60);
-	/* wait until keyboard controller accepts cmds: */
-	while (inb(0x64) & 2);
-	outb(val, 0x60);
-	while (inb(0x64) & 2);
+	unsigned int i;
+
+	for (i = 0; i < KBD_POLL_LIMIT; i++) {
+		if (!(inb(0x64) & 2))
+			return 1;
+	}
+	printk("pc_kbd: controller input buffer timeout\n");
+	return 0;
 }
 
-static void pc_kbd_controller_cmd(unsigned char cmd, unsigned char val)
+static int pc_kbd_write(unsigned char val, unsigned int port)
 {
-	outb(cmd, 0x64);
-	/* wait until keyboard controller accepts cmds: */
-	while (inb(0x64) & 2);
-	outb(val, 0x60);
-	while (inb(0x64) & 2);
+	if (!pc_kbd_wait_input())
+		return 0;
+	outb(val, port);
+	return pc_kbd_wait_input();
 }
+
+static int pc_kbd_cmd(unsigned char cmd, unsigned char val)
+{
+	return pc_kbd_write(cmd, 0x60) && pc_kbd_write(val, 0x60);
+}
+
+static int pc_kbd_controller_cmd(unsigned char cmd, unsigned char val)
+{
+	return pc_kbd_write(cmd, 0x64) && pc_kbd_write(val, 0x60);
+}
+
+/* Wait for actual output before reading a reset response. */
+static int pc_kbd_wait_response(unsigned char expected)
+{
+	unsigned int i;
+
+	for (i = 0; i < KBD_POLL_LIMIT; i++) {
+		if (inb(0x64) & 1)
+			return inb(0x60) == expected;
+	}
+	return 0;
+}
+#endif
 
 static char pc_kbd_poll(void)
 {
@@ -86,13 +124,10 @@ static char pc_kbd_poll(void)
 			key_rshift = 0;
 			return 0;
 		case 0x3a:
-			if (key_caps) {
-				key_caps = 0;
-				pc_kbd_cmd(0xed, 0);
-			} else {
-				key_caps = 1;
-				pc_kbd_cmd(0xed, 4);	/* set caps led */
-			}
+			key_caps = !key_caps;
+#ifndef CONFIG_DRIVER_ATT_KBD
+			pc_kbd_cmd(0xed, key_caps ? 4 : 0);
+#endif
 			return 0;
 		}
 
@@ -105,6 +140,10 @@ static char pc_kbd_poll(void)
 		}
 
 		if (c & 0x80)	/* unhandled key release */
+			return 0;
+
+		/* Unknown scan codes must not index outside either table. */
+		if (c >= sizeof(normal) || c >= sizeof(shifted))
 			return 0;
 
 		if (key_lshift || key_rshift)
@@ -137,19 +176,22 @@ unsigned char pc_kbd_readdata(void)
 static void
 pc_kbd_reset(void)
 {
-	/* Reset first port */
-	outb(0xae, 0x64);
-	while (inb(0x64) & 2);
-
-	/* Write mode command, translated mode */
-	pc_kbd_controller_cmd(0x60, 0x40);
-
-	/* Reset keyboard device */
-	outb(0xff, 0x60);
-	while (inb(0x64) & 2);
-	inb(0x60);    /* Should be 0xfa */
-	while (inb(0x64) & 2);
-	inb(0x60);    /* Should be 0xaa */
+	key_ext = key_lshift = key_rshift = key_caps = 0;
+	last_key = 0;
+#ifndef CONFIG_DRIVER_ATT_KBD
+	if (!pc_kbd_write(0xae, 0x64) ||
+	    !pc_kbd_controller_cmd(0x60, 0x40) ||
+	    !pc_kbd_write(0xff, 0x60) ||
+	    !pc_kbd_wait_response(0xfa) ||
+	    !pc_kbd_wait_response(0xaa))
+		printk("pc_kbd: initialization incomplete\n");
+#else
+	/*
+	 * AT&T mode only reads the provisional scan-byte interface.
+	 * Do not send i8042 reset, translation, or keyboard LED commands
+	 * to an original UPI-41 controller.
+	 */
+#endif
 }
 
 /* ( addr len -- actual ) */
@@ -203,12 +245,15 @@ ob_pc_kbd_init(const char *path, const char *kdev_name, const char *mdev_name,
     phandle_t chosen, aliases;
     char nodebuff[128];
 
+#ifdef CONFIG_DRIVER_ATT_KBD
+    mdev_name = NULL;
+#endif
     fword("new-device");
     
-    push_str("8042");
+    push_str(KBD_CONTROLLER_NAME);
     fword("device-type");
 
-    push_str("8042");
+    push_str(KBD_CONTROLLER_NAME);
     fword("device-name");
 
     /* Make openable */
@@ -285,7 +330,8 @@ ob_pc_kbd_init(const char *path, const char *kdev_name, const char *mdev_name,
 
     fword("finish-device");
 
-    snprintf(nodebuff, sizeof(nodebuff), "%s/8042/%s", path, kdev_name);
+    snprintf(nodebuff, sizeof(nodebuff), "%s/%s/%s", path,
+             KBD_CONTROLLER_NAME, kdev_name);
     chosen = find_dev("/chosen");
     push_str(nodebuff);
     fword("open-dev");
@@ -296,7 +342,7 @@ ob_pc_kbd_init(const char *path, const char *kdev_name, const char *mdev_name,
 
     pc_kbd_reset();
 
-    /* Mouse (optional) */
+    /* Mouse (optional, i8042 only). */
     if (mdev_name != NULL) {
         fword("new-device");
 

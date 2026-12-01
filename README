@@ -36,6 +36,24 @@ OpenBIOS build options
    make run        - run unix example.
 
    
+Experimental AT&T keyboard input
+--------------------------------
+
+For a board explicitly exposing an AT&T 301/302 UPI-41 keyboard at I/O
+ports 0x60 (data) and 0x64 (status), enable CONFIG_DRIVER_ATT_KBD in
+the PPC build configuration, with CONFIG_DRIVER_PC_KBD enabled. This
+build-wide option is off by default; do not use it for ordinary i8042
+boards. It suppresses i8042 initialization and LED commands and names
+the controller node "upi41", not "8042". The firmware polls the
+existing PC-style scan-byte decoder; extended/model-specific scan
+codes and the actual AT&T command protocol are not implemented.
+
+This is an OpenBIOS-side driver, not an 8041/8741 MCU program image.
+The emulator must independently expose the controller on the board's
+I/O aperture and produce scan bytes. A loaded polling-only UPI-41 ROM
+does not yet provide host keyboard serial input. This option neither
+enables that input nor makes an unsupported PowerPC board bootable.
+
 How OpenBIOS works
 ------------------
 

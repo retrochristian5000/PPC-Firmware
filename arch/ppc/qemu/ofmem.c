@@ -82,12 +82,14 @@ get_rom_base(void)
 static unsigned long
 get_ram_top(void)
 {
-    return get_hash_base() - (BOOT_EXCEPTION_STACK_SIZE + BOOT_STACK_SIZE +\n                              BOOT_CLIENT_STACK_SIZE) - OFMEM_SIZE;
+    return get_hash_base() - (BOOT_EXCEPTION_STACK_SIZE + BOOT_STACK_SIZE +
+                              BOOT_CLIENT_STACK_SIZE) - OFMEM_SIZE;
 }
 
 static unsigned long get_heap_top(void)
 {
-    return get_hash_base() - (BOOT_EXCEPTION_STACK_SIZE + BOOT_STACK_SIZE +\n                              BOOT_CLIENT_STACK_SIZE);
+    return get_hash_base() - (BOOT_EXCEPTION_STACK_SIZE + BOOT_STACK_SIZE +
+                              BOOT_CLIENT_STACK_SIZE);
 }
 
 static inline size_t ALIGN_SIZE(size_t x, size_t a)

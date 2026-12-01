@@ -22,6 +22,7 @@
 #include "kernel.h"
 #include "mmutypes.h"
 #include "asm/processor.h"
+#include "boot-layout.h"
 
 #define BIT(n)		(1U << (31 - (n)))
 
@@ -50,7 +51,7 @@ static void unhash_page(unsigned long ea);
  */
 
 #define OF_CODE_START	0xfff00000UL
-#define OF_CODE_SIZE    0x00100000
+#define OF_CODE_SIZE    BOOT_ROM_SIZE
 /* Both QEMU PPC linker scripts reserve this hole for NewWorld NVRAM. */
 #define OF_NVRAM_START  0xfff04000UL
 #define OF_NVRAM_SIZE   0x00004000UL
@@ -58,13 +59,9 @@ static void unhash_page(unsigned long ea);
 #define OF_NVRAM_END    (OF_NVRAM_START + OF_NVRAM_SIZE)
 #define IO_BASE			0x80000000UL
 
-#ifdef __powerpc64__
-#define HASH_BITS		18
-#else
-#define HASH_BITS		15
-#endif
-#define HASH_SIZE		(2 << HASH_BITS)
-#define OFMEM_SIZE		(1 * 1024 * 1024 + 512 * 1024)
+#define HASH_BITS       BOOT_HASH_BITS
+#define HASH_SIZE       BOOT_HASH_SIZE
+#define OFMEM_SIZE      BOOT_HEAP_SIZE
 
 #define	SEGR_USER		BIT(2)
 #define SEGR_BASE		0x0400
@@ -85,12 +82,12 @@ get_rom_base(void)
 static unsigned long
 get_ram_top(void)
 {
-    return get_hash_base() - (32 + 64 + 64) * 1024 - OFMEM_SIZE;
+    return get_hash_base() - (BOOT_EXCEPTION_STACK_SIZE + BOOT_STACK_SIZE +\n                              BOOT_CLIENT_STACK_SIZE) - OFMEM_SIZE;
 }
 
 static unsigned long get_heap_top(void)
 {
-    return get_hash_base() - (32 + 64 + 64) * 1024;
+    return get_hash_base() - (BOOT_EXCEPTION_STACK_SIZE + BOOT_STACK_SIZE +\n                              BOOT_CLIENT_STACK_SIZE);
 }
 
 static inline size_t ALIGN_SIZE(size_t x, size_t a)
@@ -383,7 +380,7 @@ hash_page_64(unsigned long ea, phys_addr_t phys, ucell mode)
     hash = ((vsid ^ pgidx) << vsid_sh) & vsid_mask;
     htab_mask = 0x0FFFFFFF >> (28 - (sdr & 0x1F));
     mask = (htab_mask << sdr_sh) | sdr_mask;
-    pgaddr = sdr | (hash & mask);
+    pgaddr = (sdr & SDR1_HTABORG_MASK) | (hash & mask);
     pp = (mPTE_64_t *)pgaddr;
 
     /* replace old translation */
@@ -448,7 +445,7 @@ unhash_page_64(unsigned long ea)
     hash = ((vsid ^ pgidx) << vsid_sh) & vsid_mask;
     htab_mask = 0x0FFFFFFF >> (28 - (sdr & 0x1F));
     mask = (htab_mask << sdr_sh) | sdr_mask;
-    pgaddr = sdr | (hash & mask);
+    pgaddr = (sdr & SDR1_HTABORG_MASK) | (hash & mask);
     pp = (mPTE_64_t *)pgaddr;
 
     for (i = 0; i < 8; i++) {
@@ -642,7 +639,7 @@ setup_mmu(unsigned long ramsize)
     unsigned long sr_base;
 #endif
     unsigned long hash_base;
-    unsigned long hash_mask = ~0x000fffffUL; /* alignment for ppc64 */
+    unsigned long hash_mask = ~((unsigned long)BOOT_HASH_ALIGN - 1);
     int i;
 
     /* SDR1: Storage Description Register 1 */
@@ -650,7 +647,7 @@ setup_mmu(unsigned long ramsize)
     hash_base = (ramsize - OF_CODE_SIZE - HASH_SIZE) & hash_mask;
     memset((void *)hash_base, 0, HASH_SIZE);
     if (is_ppc64())
-        mtsdr1(hash_base | MAX(HASH_BITS - 18, 0));
+        mtsdr1(hash_base | MAX(HASH_BITS - 17, 0));
     else
         mtsdr1(hash_base | ((HASH_SIZE - 1) >> 16));
 
@@ -708,15 +705,14 @@ setup_mmu(unsigned long ramsize)
     }
 
     /*
-     * PPC32 returns from this C function on the initial physical RAM
-     * stack. Map both startup stacks before turning on relocation so
-     * the first stack access does not depend on a DSI handler.
-     * start.S reserves 32 KiB for exceptions and 64 KiB for the stack.
+     * Return on the initial physical RAM stack in either CPU mode.
+     * Map the startup stacks before enabling relocation so the first
+     * stack access does not depend on a DSI handler.
      */
-    if (!is_ppc64()) {
+    {
         unsigned long addr;
 
-        for (addr = hash_base - (32 + 64) * 1024;
+        for (addr = hash_base - (BOOT_EXCEPTION_STACK_SIZE + BOOT_STACK_SIZE);
              addr < hash_base; addr += PAGE_SIZE) {
             hash_page(addr, addr, 0x02);
         }

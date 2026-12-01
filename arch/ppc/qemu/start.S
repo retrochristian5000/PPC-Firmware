@@ -17,6 +17,7 @@
 #include "autoconf.h"
 #include "asm/asmdefs.h"
 #include "asm/processor.h"
+#include "boot-layout.h"
 
 /************************************************************************/
 /*	Macros								*/
@@ -397,13 +398,18 @@ no_64bit:
 	mtmsr	r0
 
 real_entry:
+	isync
 #endif
+
+	/* Validate fw_cfg before touching guest RAM or constructing a stack. */
+	bl compute_ramsize
+	mr r11,r3
 
 	/* copy exception vectors */
 
 	LOAD_REG_IMMEDIATE(r3, __vectors)
 	li	r4,0
-	li	r5,__vectors_end - __vectors + 16
+	li	r5,__vectors_end - __vectors + 15
 	rlwinm	r5,r5,0,0,28
 1:	lwz	r6,0(r3)
 	lwz	r7,4(r3)
@@ -424,7 +430,7 @@ real_entry:
 	bgt	1b
 	isync
 
-	bl compute_ramsize
+	mr r3,r11
 
 	/* Memory map:
 	 *
@@ -434,7 +440,7 @@ real_entry:
 	 *     |                         |
 	 *     +-------------------------+
 	 *     |                         |
-	 *     | MMU Hash Table (64 kB)  |
+	 *     | MMU Hash Table          |
 	 *     |                         |
 	 *     +-------------------------+
 	 *     |                         |
@@ -450,19 +456,17 @@ real_entry:
 	 *     |                         |
 	 *     +-------------------------+
 	 *     |                         |
-	 *     | Malloc Zone (2 MiB)     |
+	 *     | Malloc Zone (1.5 MiB)   |
 	 *     |                         |
 	 *     +-------------------------+
 	 *     :                         :
 	 * Bottom
 	 */
 
-	addis	r1, r3, -16		/* ramsize - 1MB */
-
-	/* setup hash table */
-
-	addis	r1, r1, -1		/* - 64 kB */
-	clrrwi	r1, r1, 5*4		/* & ~0xfffff */
+	/* Match setup_mmu() exactly, including the larger 64-bit hash table. */
+	addis r1,r3,-(BOOT_ROM_SIZE >> 16)
+	addis r1,r1,-BOOT_HASH_RESERVE_HI
+	clrrwi r1,r1,20
 
 	/* setup exception stack */
 
@@ -470,9 +474,11 @@ real_entry:
 
 	/* setup stack */
 
-	addi	r1, r1, -32768		/* - 32 kB */
-
-	/* save memory size in stack */
+	addi r1,r1,-BOOT_EXCEPTION_STACK_SIZE
+	/* Establish an aligned ABI linkage area before calling C. */
+	addi r1,r1,-STACKFRAME_MINSIZE
+	li r0,0
+	PPC_STL r0,0(r1)
 
 #ifdef __powerpc64__
 	/* set up TOC pointer */
@@ -486,7 +492,7 @@ real_entry:
 	/* load stack pointer into context */
 	LOAD_REG_IMMEDIATE(r4, __context)
 	PPC_LL  r4, 0(r4)
-	PPC_STL r1, (2 * ULONG_SIZE)(r4)
+	PPC_STL r1, BOOT_CONTEXT_SP_OFFSET(r4)
 
 	bl	BRANCH_LABEL(__switch_context_nosave)
 1:	nop
@@ -684,10 +690,25 @@ _GLOBAL(flush_dcache_range):
         /* Get RAM size from QEMU configuration device */
 
 #define CFG_ADDR 0xf0000510
+#define FW_CFG_SIGNATURE        0x00
 #define FW_CFG_RAM_SIZE         0x03
 
 compute_ramsize:
         LOAD_REG_IMMEDIATE(r9, CFG_ADDR)
+        li      r0,FW_CFG_SIGNATURE
+        sth     r0,0(r9)
+        lbz     r0,2(r9)
+        cmpwi   r0,0x51         /* Q */
+        bne     early_boot_bad_fw_cfg
+        lbz     r0,2(r9)
+        cmpwi   r0,0x45         /* E */
+        bne     early_boot_bad_fw_cfg
+        lbz     r0,2(r9)
+        cmpwi   r0,0x4d         /* M */
+        bne     early_boot_bad_fw_cfg
+        lbz     r0,2(r9)
+        cmpwi   r0,0x55         /* U */
+        bne     early_boot_bad_fw_cfg
         li      r0,FW_CFG_RAM_SIZE
         sth     r0,0(r9)
         LOAD_REG_IMMEDIATE(r9, CFG_ADDR + 2)
@@ -701,7 +722,27 @@ compute_ramsize:
         lbz     r0,0(r9)
         slwi    r0,r0,24
         or      r3,r1,r0
+        /* fw_cfg integers are little endian; consume all eight bytes. */
+        lbz     r10,0(r9)
+        lbz     r0,0(r9)
+        or      r10,r10,r0
+        lbz     r0,0(r9)
+        or      r10,r10,r0
+        lbz     r0,0(r9)
+        or.     r10,r10,r0
+        bne     early_boot_bad_ram
+        lis     r0,(BOOT_MIN_RAM >> 16)
+        cmplw   r3,r0
+        blt     early_boot_bad_ram
+        andi.   r0,r3,(BOOT_PAGE_SIZE - 1)
+        bne     early_boot_bad_ram
         blr
+
+/* No C stack or console is available yet. Keep distinct debugger PCs. */
+GLOBL(early_boot_bad_fw_cfg):
+        b       early_boot_bad_fw_cfg
+GLOBL(early_boot_bad_ram):
+        b       early_boot_bad_ram
 
         /* Hard reset vector */
 	.section .romentry,"ax"

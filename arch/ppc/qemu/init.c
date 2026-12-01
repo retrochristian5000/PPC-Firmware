@@ -386,7 +386,7 @@ entry(void)
         }
     }
 
-    /* The reset assembly has already used the low 32 bits to place RAM. */
+    /* Reset assembly has validated all eight bytes and the RAM bounds. */
     reported_ram = fw_cfg_read_i64(FW_CFG_RAM_SIZE);
     if (reported_ram != ofmem_arch_get_private()->ramsize) {
         printk("fw_cfg: ERROR: RAM size differs from early startup "

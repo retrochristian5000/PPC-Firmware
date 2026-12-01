@@ -46,6 +46,9 @@ cat > "$scratch/layout.c" <<'SOURCE'
 typedef unsigned char uint8_t;
 typedef unsigned int uint32_t;
 #include "arch/ppc/qemu/context.h"
+#include "arch/ppc/qemu/boot-layout.h"
+_Static_assert(__builtin_offsetof(struct context, sp) == BOOT_CONTEXT_SP_OFFSET,
+               "reset assembly must write the saved r1 slot");
 
 #if defined(__powerpc64__)
 _Static_assert(sizeof(unsigned long) == 8, "PPC64 unsigned long must be 8 bytes");

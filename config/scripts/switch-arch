@@ -130,7 +130,7 @@ select_prefix()
     # An explicitly assigned prefix is authoritative, even on native PPC.
     if [ -n "$CROSS_COMPILE" ]; then
         TARGET=$CROSS_COMPILE
-        for tool in gcc ar ld nm strip ranlib; do
+        for tool in gcc as ar ld nm strip ranlib; do
             if ! command -v "${TARGET}${tool}" >/dev/null 2>&1; then
                 printf 'error: OpenBIOS cross-tool not found: %s\n' "${TARGET}${tool}" >&2
                 exit 1
@@ -144,7 +144,7 @@ select_prefix()
         for TARGET in $TARGETS
         do
             complete=yes
-            for tool in gcc ar ld nm strip ranlib; do
+            for tool in gcc as ar ld nm strip ranlib; do
                 if ! command -v "${TARGET}${tool}" >/dev/null 2>&1; then
                     complete=no
                     break
@@ -301,7 +301,7 @@ for ARCH in $arch_list; do
         if [ "$unix" = "no" ]; then
             # 604 cpu includes support for PReP as well as Mac
             CFLAGS="-m32 -mcpu=604 -msoft-float -fno-builtin-bcopy -fno-builtin-log2 -fno-stack-protector -fno-pic"
-            AS_FLAGS="-m32"
+            AS_FLAGS="-m32 -Wa,-a32"
         else
             CFLAGS="-fno-builtin -fno-stack-protector"
             AS_FLAGS=
@@ -313,19 +313,19 @@ for ARCH in $arch_list; do
 
         # 970 cpu is used in all 64-bit Macs but disable altivec
         CFLAGS="-mcpu=970 -mno-altivec -Wa,-a64 -m64 -msoft-float -fno-builtin -fno-stack-protector -fno-pic"
-        AS_FLAGS="-Wa,-a64"
+        AS_FLAGS="-m64 -Wa,-a64"
         ;;
 
         sparc32)
         select_prefix sparc sparc64
-        CFLAGS="-Wa,-xarch=v8 -Wa,-32 -m32 -mcpu=supersparc -fno-builtin -fno-stack-protector -fno-pic"
-        AS_FLAGS="-Wa,-xarch=v8 -Wa,-32"
+        CFLAGS="-Wa,-Av8 -Wa,-32 -m32 -mcpu=supersparc -fno-builtin -fno-stack-protector -fno-pic"
+        AS_FLAGS="-Wa,-Av8 -Wa,-32"
         ;;
 
         sparc64)
         select_prefix sparc64
-        CFLAGS="-Wa,-xarch=v9b -Wa,-64 -m64 -mcpu=ultrasparc -mcmodel=medany -fno-builtin -fno-stack-protector -fno-pic"
-        AS_FLAGS="-Wa,-xarch=v9b -Wa,-64"
+        CFLAGS="-Wa,-Av9b -Wa,-64 -m64 -mcpu=ultrasparc -mcmodel=medany -fno-builtin -fno-stack-protector -fno-pic"
+        AS_FLAGS="-Wa,-Av9b -Wa,-64"
         ;;
 
         x86)

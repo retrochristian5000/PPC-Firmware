@@ -23,9 +23,9 @@
 /************************************************************************/
 
 #ifndef __darwin__
-#define 	ha16( v )	(v)##@ha
-#define 	hi16( v )	(v)##@h
-#define 	lo16( v )	(v)##@l
+#define 	ha16( v )	(v)@ha
+#define 	hi16( v )	(v)@h
+#define 	lo16( v )	(v)@l
 #endif
 #define		HA(v)		ha16(v)
 #define		HI(v)		hi16(v)

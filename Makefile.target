@@ -93,6 +93,10 @@ override CFLAGS += -Werror
 INCLUDES := -I$(SRCDIR)/include -I$(SRCDIR)/kernel/include -I$(ODIR)/target/include
 override AS_FLAGS += -g
 
+# Assembly uses the compiler driver for preprocessing and ABI selection.
+# Apply assembler-specific flags only to preprocessed assembly objects.
+TARGET_OBJECT_FLAGS = $(CFLAGS) $(if $(filter %.S,$<),$(filter-out $(CFLAGS),$(AS_FLAGS)))
+
 # Dependency options are compile-rule state, not global compiler policy.
 # Keep this recursively expanded so automatic variables are resolved for the
 # current object target rather than while Makefile.target is parsed.
@@ -136,6 +140,7 @@ info:
 	@echo "FCode tokenizer: $(TOKE)"
 	@echo "Target optimization: $(if $(filter ppc,$(ARCH)),$(OPENBIOS_TARGET_OPTIMIZATION),-Os)"
 	@echo "Target CFLAGS: $(CFLAGS)"
+	@echo "Target AS_FLAGS: $(AS_FLAGS)"
 
 clean:
 	@printf "Cleaning up for $(ARCH)..."

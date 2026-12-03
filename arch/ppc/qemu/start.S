@@ -19,6 +19,11 @@
 #include "asm/processor.h"
 #include "boot-layout.h"
 
+#if defined(CONFIG_PPC_64BITSUPPORT) && !defined(__powerpc64__)
+/* The ELF32 ROM also contains handlers for 64-bit PowerPC CPUs. */
+	.machine "ppc64bridge"
+#endif
+
 /************************************************************************/
 /*	Macros								*/
 /************************************************************************/
@@ -49,7 +54,7 @@
 	mtmsrd	r1 ; \
 1: \
 	mfsprg0	r1 ;				/* exception stack in sprg0 */ \
-.ifc ULONG_SIZE, 8 ; \
+.if ULONG_SIZE == 8 ; \
 	addi	r1,r1,-(40 * ULONG_SIZE) ;	/* push exception frame */ \
 .else ; \
 	addi	r1,r1,-(20 * ULONG_SIZE) ;	/* push exception frame */ \
@@ -69,7 +74,7 @@
 	stl	r10,(10 * ULONG_SIZE)(r1) ; \
 	stl	r11,(11 * ULONG_SIZE)(r1) ; \
 	stl	r12,(12 * ULONG_SIZE)(r1) ; \
-.ifc ULONG_SIZE, 8 ; \
+.if ULONG_SIZE == 8 ; \
 	stl	r13,(17 * ULONG_SIZE)(r1) ; \
 	stl	r14,(18 * ULONG_SIZE)(r1) ; \
 	stl	r15,(19 * ULONG_SIZE)(r1) ; \
@@ -127,7 +132,7 @@
 	ll	r10,(10 * ULONG_SIZE)(r1) ; \
 	ll	r11,(11 * ULONG_SIZE)(r1) ; \
 	ll	r12,(12 * ULONG_SIZE)(r1) ; \
-.ifc ULONG_SIZE, 8 ; \
+.if ULONG_SIZE == 8 ; \
 	ll	r13,(17 * ULONG_SIZE)(r1) ; \
 	ll	r14,(18 * ULONG_SIZE)(r1) ; \
 	ll	r15,(19 * ULONG_SIZE)(r1) ; \

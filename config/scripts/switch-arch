@@ -140,6 +140,10 @@ select_prefix()
     fi
     for target_arch ; do
         TARGETS="${target_arch}-unknown-linux-gnu- ${target_arch}-linux-gnu- ${target_arch}-linux- ${target_arch}-elf- ${target_arch}-eabi-"
+        # Prefer the project GNU bare-metal toolchain for the PPC32 ROM.
+        if [ "$ARCH" = ppc ] && [ "$unix" = no ] && [ "$target_arch" = powerpc ]; then
+            TARGETS="powerpc-none-elf- powerpc-elf- $TARGETS"
+        fi
 
         for TARGET in $TARGETS
         do
@@ -300,7 +304,7 @@ for ARCH in $arch_list; do
         select_prefix powerpc powerpc64
         if [ "$unix" = "no" ]; then
             # 604 cpu includes support for PReP as well as Mac
-            CFLAGS="-m32 -mcpu=604 -msoft-float -fno-builtin-bcopy -fno-builtin-log2 -fno-stack-protector -fno-pic"
+            CFLAGS="-m32 -mbig-endian -mcpu=604 -msoft-float -fno-builtin-bcopy -fno-builtin-log2 -fno-stack-protector -fno-pic"
             AS_FLAGS="-m32 -Wa,-a32"
         else
             CFLAGS="-fno-builtin -fno-stack-protector"

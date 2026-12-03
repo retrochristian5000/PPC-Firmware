@@ -19,7 +19,7 @@
 #include "asm/processor.h"
 #include "boot-layout.h"
 
-#if defined(CONFIG_PPC_64BITSUPPORT) && !defined(__powerpc64__)
+#if defined(CONFIG_PPC_64BITSUPPORT) && !defined(__powerpc64__) && !defined(__clang__)
 /* The ELF32 ROM also contains handlers for 64-bit PowerPC CPUs. */
 	.machine "ppc64bridge"
 #endif

@@ -14,7 +14,7 @@
 	$(call quiet-command,$(HOSTAR) cr $@ $^ &amp;&amp; $(HOSTRANLIB) $@," HOSTAR $(TARGET_DIR)$@")
 </rule>
 <rule target="host" entity="fcode">
-	$(call quiet-command,$(TOKE) -o $@ $^,"  TOKE  $(TARGET_DIR)$@")
+	$(call quiet-command,"$(TOKE)" -o "$@" "$&lt;","  TOKE  $(TARGET_DIR)$@")
 </rule>
 
  <!-- target/cross compiler build rules -->

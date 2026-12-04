@@ -6,6 +6,16 @@
 
     <xsl:text>&#10;#&#10;# fcode rules&#10;#&#10;&#10;</xsl:text>
 
+    <!-- Record the selected tokenizer and its content, independent of mtime. -->
+    <xsl:text><![CDATA[.PHONY: fcode-tokenizer-force
+$(ODIR)/.fcode-tokenizer: fcode-tokenizer-force
+	@set -e; tool=$$(command -v "$(TOKE)"); \
+	  { printf '%s\n' "$$tool"; cksum < "$$tool"; } > "$@.tmp"; \
+	  if cmp -s "$@.tmp" "$@"; then rm -f "$@.tmp"; \
+	  else mv -f "$@.tmp" "$@"; fi
+
+]]></xsl:text>
+
     <!-- Create linker targets for FCode roms -->
     <xsl:for-each select="//fcode">
      <xsl:variable name="outer-conditions">
@@ -36,6 +46,7 @@
        <xsl:text> $(SRCDIR)/</xsl:text>
        <xsl:value-of select="$path"/>
        <xsl:value-of select="@source"/>
+       <xsl:text> $(ODIR)/.fcode-tokenizer</xsl:text>
 
        <!-- FIXME this requires strict spaces in rules.xml -->
        <xsl:value-of select="document('rules.xml',.)//rule[@target='host'][@entity='fcode']"/>

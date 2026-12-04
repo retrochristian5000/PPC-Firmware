@@ -37,7 +37,7 @@ require(pci, 'fword("device-type");')
 firmware_console = (root / "forth/admin/iocontrol.fs").read_text()
 require(firmware_console, '0 " display" iterate-device-type ?dup if')
 
-install = vga.split(": qemu-vga-driver-install ( -- )", 1)[1]
+install = vga.split(": qemu-vga-driver-install ", 1)[1]
 install = install.split(": qemu-vga-driver-init", 1)[0]
 require(install, "qemu-edid-install")
 require(install, 'fb-addr encode-int " address" property')

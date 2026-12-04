@@ -1078,6 +1078,12 @@ arch_of_init(void)
     ofmem_t *ofmem = ofmem_arch_get_private();
     ucell load_base;
 
+    /*
+     * PCI discovery evaluates Forth to define device properties and bind
+     * display values. Do not inherit the dictionary compiler's STATE:
+     * these expressions need to execute, not append to the dictionary.
+     */
+    fword("[");
     openbios_init();
     modules_init();
     setup_timers();

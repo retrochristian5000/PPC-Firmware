@@ -2230,11 +2230,14 @@ static phandle_t ob_pci_host_set_interrupt_map(phandle_t host)
                 snprintf(buf, sizeof(buf), "%s/escc-legacy/ch-b", path);
                 ob_pci_set_interrupt_parent_if_present(buf, dnode);
 
-                /* QEMU only emulates 2 of the 3 ata buses currently. */
+                /* The ATA-3 optical bus and the legacy or Sawtooth HD bus. */
                 snprintf(buf, sizeof(buf), "%s/ata-3@20000", path);
                 ob_pci_set_interrupt_parent_if_present(buf, dnode);
 
                 snprintf(buf, sizeof(buf), "%s/ata-3@21000", path);
+                ob_pci_set_interrupt_parent_if_present(buf, dnode);
+
+                snprintf(buf, sizeof(buf), "%s/ata-4@1f000", path);
                 ob_pci_set_interrupt_parent_if_present(buf, dnode);
 
                 snprintf(buf, sizeof(buf), "%s/via-cuda", path);

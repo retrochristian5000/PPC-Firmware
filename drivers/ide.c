@@ -20,6 +20,9 @@
 #include "libc/vsprintf.h"
 
 #include "drivers/drivers.h"
+#ifdef CONFIG_DRIVER_FW_CFG
+#include "arch/common/fw_cfg.h"
+#endif
 #include "ide.h"
 #include "hdreg.h"
 #include "timer.h"
@@ -1544,24 +1547,42 @@ macio_ide_outsw(struct ide_channel *chan,
 
 #define MACIO_IDE_OFFSET	0x00020000
 #define MACIO_IDE_SIZE		0x00001000
+#define MACIO_SAWTOOTH_ATA4_OFFSET 0x0001f000
+
+static int macio_has_sawtooth_ata_map(void)
+{
+#ifdef CONFIG_DRIVER_FW_CFG
+    uint16_t selector;
+    uint32_t size;
+    uint8_t version;
+
+    if (is_powermac3_1() &&
+        fw_cfg_find_file("etc/ppc/sawtooth-ata-map", &selector, &size) &&
+        size == sizeof(version)) {
+        fw_cfg_read(selector, (char *)&version, sizeof(version));
+        return version == 1;
+    }
+#endif
+    return 0;
+}
 
 int macio_ide_init(const char *path, uint32_t addr, int nb_channels)
 {
 	int i, j;
+	int sawtooth_ata_map = macio_has_sawtooth_ata_map();
 	char nodebuff[128];
 	phandle_t dnode;
 	u32 props[8];
 	struct ide_channel *chan;
 
-	/* IDE ports on Macs are numbered from 3.
-	 * Also see comments in pci.c:ob_pci_host_set_interrupt_map() */
-	current_channel = 3;
-
 	for (i = 0; i < nb_channels; i++) {
+		int ultra = sawtooth_ata_map && i == 1;
+		uint32_t offset = ultra ? MACIO_SAWTOOTH_ATA4_OFFSET :
+                                  MACIO_IDE_OFFSET + i * MACIO_IDE_SIZE;
 
 		chan = malloc(sizeof(struct ide_channel));
 
-		chan->mmio = addr + MACIO_IDE_OFFSET + i * MACIO_IDE_SIZE;
+		chan->mmio = addr + offset;
 
 		chan->obide_inb = macio_ide_inb;
 		chan->obide_insw = macio_ide_insw;
@@ -1600,7 +1621,7 @@ int macio_ide_init(const char *path, uint32_t addr, int nb_channels)
 		PUSH(pointer2cell(chan));
 		feval("value chan");
 
-		snprintf(nodebuff, sizeof(nodebuff), DEV_NAME "-%d", current_channel);
+		snprintf(nodebuff, sizeof(nodebuff), "%s", ultra ? "ata-4" : DEV_NAME "-3");
 		push_str(nodebuff);
 		fword("device-name");
 
@@ -1613,8 +1634,8 @@ int macio_ide_init(const char *path, uint32_t addr, int nb_channels)
 		set_property(dnode, "compatible", (is_oldworld() ?
 			     "heathrow-ata" : "keylargo-ata"), 13);
 
-		set_property(dnode, "model", ((current_channel == 3) ?
-			     "ata-3" : "ata-4"), strlen("ata-*") + 1);
+		set_property(dnode, "model", ultra ? "ata-4" : "ata-3",
+                             sizeof("ata-3"));
 
 		set_property(dnode, "AAPL,connector", "ata",
                              strlen("ata") + 1);
@@ -1660,13 +1681,13 @@ int macio_ide_init(const char *path, uint32_t addr, int nb_channels)
 		OLDWORLD(set_property(dnode, "AAPL,interrupts",
 				      (char *)&props, 2*sizeof(props[0])));
 
-		props[0] = MACIO_IDE_OFFSET + i * MACIO_IDE_SIZE;
+		props[0] = offset;
 		props[1] = MACIO_IDE_SIZE;
 		props[2] = 0x00008b00 + i * 0x0200;
 		props[3] = 0x0200;
 		set_property(dnode, "reg", (char *)&props, 4*sizeof(props[0]));
 
-		props[0] = addr + MACIO_IDE_OFFSET  + i * MACIO_IDE_SIZE;
+		props[0] = addr + offset;
 		props[1] = addr + 0x00008b00 + i * 0x0200;
 		OLDWORLD(set_property(dnode, "AAPL,address",
 				      (char *)&props, 2*sizeof(props[0])));
@@ -1674,8 +1695,8 @@ int macio_ide_init(const char *path, uint32_t addr, int nb_channels)
 		props[0] = i;
 		set_property(dnode, "AAPL,bus-id", (char*)props,
 			 1 * sizeof(props[0]));
-		IDE_DPRINTF(DEV_NAME": [io ports 0x%lx]\n",
-		            current_channel, chan->mmio);
+		IDE_DPRINTF(DEV_NAME": [channel %d, io ports 0x%lx]\n",
+		            i, chan->mmio);
 
 		BIND_NODE_METHODS(dnode, ob_ide_ctrl);
 

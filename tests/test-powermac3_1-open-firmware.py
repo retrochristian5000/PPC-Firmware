@@ -112,4 +112,15 @@ for label, needle in (
 if "flash-" in boot_rom or "erase-" in boot_rom:
     raise SystemExit("No verified Sawtooth flash command set: avoid inventing one")
 
+# Only QEMU advertising the versioned map may move the second ATA channel.
+ide_src = (ROOT / "drivers/ide.c").read_text()
+pci_src = (ROOT / "drivers/pci.c").read_text()
+require(ide_src, '#define MACIO_SAWTOOTH_ATA4_OFFSET 0x0001f000', "ATA-4 base")
+require(ide_src, 'fw_cfg_find_file("etc/ppc/sawtooth-ata-map"', "ATA map capability")
+require(ide_src, 'return version == 1;', "ATA map version check")
+require(ide_src, 'sawtooth_ata_map && i == 1', "unchanged IDE index order")
+require(ide_src, 'chan->mmio = addr + offset;', "ATA task-file MMIO")
+require(ide_src, 'props[0] = offset;', "matching ATA reg property")
+require(pci_src, '"%s/ata-4@1f000"', "ATA-4 interrupt parent")
+
 print("PowerMac3,1 Open Firmware contract: ok")

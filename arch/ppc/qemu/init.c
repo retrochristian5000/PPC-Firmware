@@ -146,13 +146,30 @@ struct cpudef {
     void (*initfn)(const struct cpudef *cpu);
 };
 
-/* A host override must not replace /options/boot-device in NVRAM. */
+/* Neither host-selected path should replace the saved /options property. */
 static char *host_boot_device;
+static char *fallback_boot_device;
 
 static void
 ppc_host_boot_device(void)
 {
-    push_str(host_boot_device);
+    char *boot_device;
+
+    if (host_boot_device) {
+        push_str(host_boot_device);
+        return;
+    }
+
+    /* A later interactive Startup Disk selection also beats the fallback. */
+    fword("boot-device");
+    fword("2dup");
+    boot_device = pop_fstr_copy();
+    if (!ppc_has_guest_startup_disk(boot_device)) {
+        POP();
+        POP();
+        push_str(fallback_boot_device);
+    }
+    free(boot_device);
 }
 
 static uint16_t machine_id = 0;
@@ -1082,8 +1099,8 @@ arch_of_init(void)
     char buf[256], qemu_uuid[16];
     const char *stdin_path, *stdout_path, *boot_path;
     uint32_t temp = 0;
-    char *boot_device, *bootorder_file, *host_order;
-    uint32_t bootorder_sz, host_order_sz = 0;
+    char *bootorder_file, *host_order;
+    uint32_t bootorder_sz = 0, host_order_sz = 0;
     ofmem_t *ofmem = ofmem_arch_get_private();
     ucell load_base;
 
@@ -1396,75 +1413,33 @@ arch_of_init(void)
 
     kvm_of_init();
 
-    /* Setup nvram variables */
-    push_str("/options");
-    fword("find-device");
-
     /*
-     * A New World guest can select its Startup Disk through persistent
-     * Open Firmware NVRAM.  Only the unconfigured "disk" default should
-     * be replaced by the QEMU bootorder or single-device fallback.
+     * Keep the firmware's effective boot path separate from /options.
+     * The latter is saved to NVRAM during boot and belongs to Startup Disk.
      */
-    fword("boot-device");
-    boot_device = pop_fstr_copy();
     bootorder_file = fw_cfg_read_file("bootorder", &bootorder_sz);
-
     host_order = fw_cfg_read_file("etc/ppc/boot-order", &host_order_sz);
     host_boot_device = ppc_format_bootorder(host_order, host_order_sz);
     free(host_order);
 
-    if (host_boot_device) {
-        free(bootorder_file);
-    } else if (ppc_has_guest_startup_disk(boot_device)) {
-        /* Drop unused fw_cfg metadata without touching /options. */
-        free(bootorder_file);
-    } else if (bootorder_file == NULL) {
-        /* Keep the existing default single-device fallback. */
-        if (boot_device && strcmp(boot_device, "disk") == 0) {
-            switch (fw_cfg_read_i16(FW_CFG_BOOT_DEVICE)) {
-            case 'c':
-                boot_path = "hd";
-                break;
-            default:
-            case 'd':
-                boot_path = "cd";
-                break;
+    if (!host_boot_device) {
+        if (bootorder_file) {
+            fallback_boot_device = ppc_format_bootorder(bootorder_file,
+                                                         bootorder_sz);
+            if (!fallback_boot_device) {
+                printk("fw_cfg: WARNING: ignoring invalid bootorder "
+                       "(%u bytes); retaining NVRAM boot-device\n",
+                       (unsigned int)bootorder_sz);
             }
-
-            snprintf(buf, sizeof(buf),
-                     "%s:,\\\\:tbxi "
-                     "%s:,\\ppc\\bootinfo.txt "
-                     "%s:,%%BOOT",
-                     boot_path, boot_path, boot_path);
-
-            push_str(buf);
-            fword("encode-string");
-            push_str("boot-device");
-            fword("property");
-        }
-
-    } else {
-        /*
-         * A bootorder file is length-delimited, not a C string. Expand all
-         * entries without truncating the three fallback paths per device.
-         * Invalid/empty metadata must not overwrite NVRAM boot-device.
-         */
-        char *fw_boot_device = ppc_format_bootorder(bootorder_file,
-                                                    bootorder_sz);
-        free(bootorder_file);
-        if (fw_boot_device) {
-            push_str(fw_boot_device);
-            fword("encode-string");
-            push_str("boot-device");
-            fword("property");
-            free(fw_boot_device);
         } else {
-            printk("fw_cfg: WARNING: ignoring invalid bootorder "
-                   "(%u bytes); retaining NVRAM boot-device\n",
-                   (unsigned int)bootorder_sz);
+            boot_path = fw_cfg_read_i16(FW_CFG_BOOT_DEVICE) == 'c' ?
+                        "hd" : "cd";
+            fallback_boot_device = ppc_format_bootorder(boot_path,
+                                                         strlen(boot_path));
         }
     }
-    free(boot_device);
+
+    free(bootorder_file);
 
     /* Set up other properties */
 
@@ -1496,7 +1471,7 @@ arch_of_init(void)
     /* Preserve the historical internal name for existing firmware scripts. */
     bind_func("(adler32)", adler32);
     
-    if (host_boot_device) {
+    if (host_boot_device || fallback_boot_device) {
         bind_func("host-boot-device", ppc_host_boot_device);
     }
     bind_func("platform-boot", boot);

@@ -49,6 +49,7 @@ static struct {
 
 	nvpart_t	*config;
 	int		config_size;
+	int		can_store;
 } nvram;
 
 
@@ -77,26 +78,59 @@ nvpart_size( nvpart_t *p )
 }
 
 static int
-next_nvpart( nvpart_t **p )
+next_nvpart(nvpart_t **p)
 {
-	nvpart_t *end = (nvpart_t*)(nvram.data + nvram.size);
-	int len;
+    char *end = nvram.data + nvram.size;
+    char *next = nvram.data;
+    int len;
 
-	if( !*p ) {
-		*p = (nvpart_t*)nvram.data;
-		return 1;
-	}
+    if (*p) {
+        next = (char *)*p + nvpart_size(*p);
+    }
+    if (next == end) {
+        return 0;
+    }
+    if (end - next < (int)sizeof(**p)) {
+        return -1;
+    }
 
-	if( !(len=nvpart_size(*p)) ) {
-		printk("invalid nvram partition length\n");
-		return -1;
-	}
-	*p = (nvpart_t*)((char*)*p + len);
-	if( *p < end )
-		return 1;
-	if( *p == end )
-		return 0;
-	return -1;
+    *p = (nvpart_t *)next;
+    len = nvpart_size(*p);
+    return len >= (int)sizeof(**p) && len <= end - next ? 1 : -1;
+}
+
+/* CHRP stores a list of NUL-terminated strings followed by an empty one. */
+static int
+nvpart_configs_terminated(const char *data, int len)
+{
+    int i;
+
+    if (len < 2) {
+        return 0;
+    }
+    for (i = 0; i < len; i++) {
+        if (!data[i] && (i == 0 || !data[i - 1])) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int
+nvram_is_erased(void)
+{
+    const unsigned char *data = (const unsigned char *)nvram.data;
+    int i;
+
+    if (!nvram.size || (data[0] != 0 && data[0] != 0xff)) {
+        return 0;
+    }
+    for (i = 1; i < nvram.size; i++) {
+        if (data[i] != data[0]) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 static void
@@ -165,56 +199,61 @@ show_partitions( void )
 #endif
 
 void
-update_nvram( void )
+update_nvram(void)
 {
-	PUSH( pointer2cell(nvram.config->data) );
-	PUSH( nvram.config_size );
-	fword("nvram-store-configs");
-	arch_nvram_put( nvram.data );
+    if (!nvram.can_store || !nvram.config) {
+        return;
+    }
+    PUSH(pointer2cell(nvram.config->data));
+    PUSH(nvram.config_size);
+    fword("nvram-store-configs");
+    arch_nvram_put(nvram.data);
 }
 
 void
-nvconf_init( void )
+nvconf_init(void)
 {
-	int once=0;
+    nvpart_t *p = NULL;
+    int valid_chain, len;
 
-	/* initialize nvram structure completely */
-	nvram.config = NULL;
-	nvram.config_size = 0;
+    nvram.config = NULL;
+    nvram.config_size = 0;
+    nvram.can_store = 0;
+    nvram.size = arch_nvram_size();
+    nvram.data = malloc(nvram.size);
+    arch_nvram_get(nvram.data);
 
-	nvram.size = arch_nvram_size();
-	nvram.data = malloc( nvram.size );
-	arch_nvram_get( nvram.data );
+    if (nvram_is_erased()) {
+        zap_nvram();
+        fword("set-defaults");
+    }
 
-	for( ;; ) {
-		nvpart_t *p = NULL;
-		int err;
+    while ((valid_chain = next_nvpart(&p)) > 0) {
+        if (nvpart_checksum(p) != p->checksum) {
+            valid_chain = -1;
+            break;
+        }
+        if (p->signature == NV_SIG_SYSTEM && !nvram.config) {
+            len = nvpart_size(p) - sizeof(*p);
+            if (nvpart_configs_terminated(p->data, len)) {
+                nvram.config = p;
+                nvram.config_size = len;
+            }
+        }
+    }
 
-		while( (err=next_nvpart(&p)) > 0 ) {
-			if( nvpart_checksum(p) != p->checksum ) {
-				err = -1;
-				break;
-			}
-			if( p->signature == NV_SIG_SYSTEM ) {
-				nvram.config = p;
-				nvram.config_size = nvpart_size(p) - 0x10;
+    if (nvram.config) {
+        PUSH(pointer2cell(nvram.config->data));
+        PUSH(nvram.config_size);
+        fword("nvram-load-configs");
+    } else {
+        fword("set-defaults");
+    }
 
-				if( !once++ ) {
-					PUSH( pointer2cell(p->data) );
-					PUSH( nvram.config_size );
-					fword("nvram-load-configs");
-				}
-			}
-		}
-		if( err || !nvram.config ) {
-			printk("nvram error detected, zapping pram\n");
-			zap_nvram();
-			if( !once++ )
-				fword("set-defaults");
-			continue;
-		}
-		break;
-	}
+    nvram.can_store = valid_chain == 0 && nvram.config != NULL;
+    if (!nvram.can_store) {
+        printk("NVRAM configuration not writable; preserving existing data\n");
+    }
 }
 
 

@@ -2279,6 +2279,26 @@ static void ob_pci_host_bus_interrupt(ucell dnode, u32 *props, int *ncells, u32 
     props[(*ncells)++] = 1;
 }
 
+/* QEMU's DEC 21154 passes through INTx; UniNorth swizzles its slot 0xd. */
+static void ob_pci_sawtooth_dec_interrupt(ucell dnode, u32 *props, int *ncells,
+                                         u32 addr, u32 pin)
+{
+    u32 line;
+
+    if (pin < 1 || pin > 4) {
+        return;
+    }
+
+    line = arch->irqs[(0xd + pin - 1) & 3];
+    pci_config_write8(addr, PCI_INTERRUPT_LINE, line);
+
+    *ncells += pci_encode_phys_addr(props + *ncells, 0, 0, addr, 0, 0);
+    props[(*ncells)++] = pin;
+    props[(*ncells)++] = dnode;
+    props[(*ncells)++] = line;
+    props[(*ncells)++] = 1;
+}
+
 #elif defined(CONFIG_SPARC64)
             
 static phandle_t ob_pci_host_set_interrupt_map(phandle_t host)
@@ -2313,7 +2333,9 @@ static void ob_pci_bus_set_interrupt_map(phandle_t pcibus, phandle_t dnode,
 {
     /* Set interrupt-map for PCI devices with an interrupt pin present */
     phandle_t pci_childnode = 0;
-    u32 props[128], intno;
+    /* At most one seven-cell mapping per PCI function. */
+    const int max_cells = 32 * 8 * 7;
+    u32 *props, intno;
     int i, ncells = 0, len;
     u32 *val, addr;
     char *reg;
@@ -2323,10 +2345,15 @@ static void ob_pci_bus_set_interrupt_map(phandle_t pcibus, phandle_t dnode,
         return;
     }
 
+    props = malloc(max_cells * sizeof(*props));
+    if (!props) {
+        return;
+    }
+
     PUSH(pcibus);
     fword("child");
     pci_childnode = POP();
-    while (pci_childnode) {
+    while (pci_childnode && ncells <= max_cells - 7) {
         intno = get_int_property(pci_childnode, "interrupts", &len);
         if (len && intno) {
             reg = get_property(pci_childnode, "reg", &len);
@@ -2339,6 +2366,7 @@ static void ob_pci_bus_set_interrupt_map(phandle_t pcibus, phandle_t dnode,
                     /* Device address is in 1st 32-bit word of encoded PCI address for config space */
                     if ((addr & PCI_RANGE_TYPE_MASK) == PCI_RANGE_CONFIG) {
                         (*func)(dnode, props, &ncells, addr, intno);
+                        break;
                     }
                 }
             }
@@ -2358,6 +2386,8 @@ static void ob_pci_bus_set_interrupt_map(phandle_t pcibus, phandle_t dnode,
         props[3] = 0x7;
         set_property(pcibus, "interrupt-map-mask", (char *)props, 4 * sizeof(props[0]));
     }
+
+    free(props);
 }
 
 int ob_pci_init(void)
@@ -2423,6 +2453,21 @@ int ob_pci_init(void)
     /* configure the host bridge interrupt map */
     intc = ob_pci_host_set_interrupt_map(phandle_host);
     ob_pci_bus_set_interrupt_map(phandle_host, intc, ob_pci_host_bus_interrupt);
+
+#ifdef CONFIG_PPC
+    if (intc && is_powermac3_1() &&
+        arch->device_id == PCI_DEVICE_ID_APPLE_UNI_N_PCI) {
+        phandle_t bridge = find_dev("/pci@f2000000/pci-bridge@d");
+
+        if (bridge &&
+            get_int_property(bridge, "vendor-id", NULL) == PCI_VENDOR_ID_DEC &&
+            get_int_property(bridge, "device-id", NULL) ==
+                PCI_DEVICE_ID_DEC_21154) {
+            ob_pci_bus_set_interrupt_map(bridge, intc,
+                                         ob_pci_sawtooth_dec_interrupt);
+        }
+    }
+#endif
 
     return 0;
 }

@@ -67,6 +67,7 @@
  * atapi sense keys
  */
 #define ATAPI_SENSE_NOT_READY	0x02
+#define ATAPI_SENSE_UNIT_ATTENTION 0x06
 
 /*
  * supported device types
@@ -134,7 +135,6 @@ struct atapi_command {
 	unsigned char stat;
 	unsigned char sense_valid;
 	struct request_sense sense;
-	unsigned char old_cdb;
 };
 
 struct ide_channel;
@@ -206,7 +206,5 @@ enum {
 	atapi_ddir_read,
 	atapi_ddir_write,
 };
-
-static int ob_ide_atapi_request_sense(struct ide_drive *drive);
 
 #endif

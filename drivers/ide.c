@@ -204,19 +204,11 @@ ob_ide_error(struct ide_drive *drive, unsigned char stat, const char *msg)
 	 */
 	if (chan->ata_cmd.command == WIN_PACKET) {
 		struct atapi_command *cmd = &chan->atapi_cmd;
-		unsigned char old_cdb = cmd->cdb[0];
+		unsigned int i;
 
-		if (cmd->cdb[0] == ATAPI_REQ_SENSE) {
-			old_cdb = cmd->old_cdb;
-
-			IDE_DPRINTF("    atapi opcode=%02x", old_cdb);
-		} else {
-			int i;
-
-			IDE_DPRINTF("    cdb: ");
-			for (i = 0; i < sizeof(cmd->cdb); i++)
-				IDE_DPRINTF("%02x ", cmd->cdb[i]);
-		}
+		IDE_DPRINTF("    cdb: ");
+		for (i = 0; i < sizeof(cmd->cdb); i++)
+			IDE_DPRINTF("%02x ", cmd->cdb[i]);
 		if (cmd->sense_valid)
 			IDE_DPRINTF(", sense: %02x/%02x/%02x",
                                     cmd->sense.sense_key, cmd->sense.asc,
@@ -578,80 +570,69 @@ ob_ide_pio_packet(struct ide_drive *drive, struct atapi_command *cmd)
 }
 
 /*
- * execute a packet command, with retries if appropriate
+ * Keep REQUEST SENSE separate: a retry must use the original packet
+ * and the original destination buffer, not the sense command.
+ */
+static int
+ob_ide_atapi_request_sense(struct ide_drive *drive, struct atapi_command *cmd)
+{
+    struct atapi_command sense = { 0 };
+
+    cmd->sense_valid = 0;
+    memset(&cmd->sense, 0, sizeof(cmd->sense));
+    sense.cdb[0] = ATAPI_REQ_SENSE;
+    sense.cdb[4] = 18;
+    sense.buffer = (unsigned char *)&cmd->sense;
+    sense.buflen = sense.cdb[4];
+    sense.data_direction = atapi_ddir_read;
+    if (ob_ide_pio_packet(drive, &sense)) {
+        return 1;
+    }
+
+    cmd->sense_valid = 1;
+    return 0;
+}
+
+/*
+ * Execute a packet command, with bounded retries for transient conditions.
  */
 static int
 ob_ide_atapi_packet(struct ide_drive *drive, struct atapi_command *cmd)
 {
-	int retries = 5, ret;
+    int retries, ret;
 
-	if (drive->type != ide_type_atapi)
-		return 1;
-	if (cmd->buflen > 0xffff)
-		return 1;
+    if (drive->type != ide_type_atapi || cmd->buflen > 0xffff) {
+        return 1;
+    }
 
-	/*
-	 * retry loop
-	 */
-	do {
-		ret = ob_ide_pio_packet(drive, cmd);
-		if (!ret)
-			break;
+    for (retries = 5; ; --retries) {
+        ret = ob_ide_pio_packet(drive, cmd);
+        if (!ret) {
+            cmd->sense_valid = 0;
+            return 0;
+        }
 
-		/*
-		 * request sense failed, bummer
-		 */
-		if (cmd->cdb[0] == ATAPI_REQ_SENSE)
-			break;
+        if (cmd->cdb[0] == ATAPI_REQ_SENSE ||
+            ob_ide_atapi_request_sense(drive, cmd) || !retries) {
+            break;
+        }
 
-		if (ob_ide_atapi_request_sense(drive))
-			break;
+        /* Reset and media-change unit attention do not need a spin-up wait. */
+        if (cmd->sense.sense_key == ATAPI_SENSE_UNIT_ATTENTION &&
+            (cmd->sense.asc == 0x28 || cmd->sense.asc == 0x29)) {
+            continue;
+        }
 
-		/*
-		 * we know sense is valid. retry if the drive isn't ready,
-		 * otherwise don't bother.
-		 */
-		if (cmd->sense.sense_key != ATAPI_SENSE_NOT_READY)
-			break;
-		/*
-		 * ... except 'medium not present'
-		 */
-		if (cmd->sense.asc == 0x3a)
-			break;
+        /* Keep the existing wait for drives that are not ready yet. */
+        if (cmd->sense.sense_key != ATAPI_SENSE_NOT_READY ||
+            cmd->sense.asc == 0x3a) { /* Medium not present */
+            break;
+        }
+        udelay(1000000);
+    }
 
-		udelay(1000000);
-	} while (retries--);
-
-	if (ret)
-		ob_ide_error(drive, 0, "atapi command");
-
-	return ret;
-}
-
-static int
-ob_ide_atapi_request_sense(struct ide_drive *drive)
-{
-	struct atapi_command *cmd = &drive->channel->atapi_cmd;
-	unsigned char old_cdb;
-
-	/*
-	 * save old cdb for debug error
-	 */
-	old_cdb = cmd->cdb[0];
-
-	memset(cmd, 0, sizeof(*cmd));
-	cmd->cdb[0] = ATAPI_REQ_SENSE;
-	cmd->cdb[4] = 18;
-	cmd->buffer = (unsigned char *) &cmd->sense;
-	cmd->buflen = 18;
-	cmd->data_direction = atapi_ddir_read;
-	cmd->old_cdb = old_cdb;
-
-	if (ob_ide_atapi_packet(drive, cmd))
-		return 1;
-
-	cmd->sense_valid = 1;
-	return 0;
+    ob_ide_error(drive, 0, "atapi command");
+    return ret;
 }
 
 /*

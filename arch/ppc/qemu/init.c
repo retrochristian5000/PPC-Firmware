@@ -146,6 +146,15 @@ struct cpudef {
     void (*initfn)(const struct cpudef *cpu);
 };
 
+/* A host override must not replace /options/boot-device in NVRAM. */
+static char *host_boot_device;
+
+static void
+ppc_host_boot_device(void)
+{
+    push_str(host_boot_device);
+}
+
 static uint16_t machine_id = 0;
 
 extern void unexpected_excep(int vector);
@@ -1073,8 +1082,8 @@ arch_of_init(void)
     char buf[256], qemu_uuid[16];
     const char *stdin_path, *stdout_path, *boot_path;
     uint32_t temp = 0;
-    char *boot_device, *bootorder_file;
-    uint32_t bootorder_sz;
+    char *boot_device, *bootorder_file, *host_order;
+    uint32_t bootorder_sz, host_order_sz = 0;
     ofmem_t *ofmem = ofmem_arch_get_private();
     ucell load_base;
 
@@ -1400,7 +1409,13 @@ arch_of_init(void)
     boot_device = pop_fstr_copy();
     bootorder_file = fw_cfg_read_file("bootorder", &bootorder_sz);
 
-    if (ppc_has_guest_startup_disk(boot_device)) {
+    host_order = fw_cfg_read_file("etc/ppc/boot-order", &host_order_sz);
+    host_boot_device = ppc_format_bootorder(host_order, host_order_sz);
+    free(host_order);
+
+    if (host_boot_device) {
+        free(bootorder_file);
+    } else if (ppc_has_guest_startup_disk(boot_device)) {
         /* Drop unused fw_cfg metadata without touching /options. */
         free(bootorder_file);
     } else if (bootorder_file == NULL) {
@@ -1481,6 +1496,9 @@ arch_of_init(void)
     /* Preserve the historical internal name for existing firmware scripts. */
     bind_func("(adler32)", adler32);
     
+    if (host_boot_device) {
+        bind_func("host-boot-device", ppc_host_boot_device);
+    }
     bind_func("platform-boot", boot);
     bind_func("(arch-go)", arch_go);
 

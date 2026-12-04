@@ -77,7 +77,13 @@ variable file-size
 
     2drop		\ drop the empty device string as we're going to use our own
 
-    s" boot-device" $find drop execute 
+    \ A QEMU command-line override is not a saved Open Firmware preference.
+    s" host-boot-device" $find if
+      execute
+    else
+      2drop
+      s" boot-device" $find drop execute
+    then
     bl left-split
     begin 
       dup 

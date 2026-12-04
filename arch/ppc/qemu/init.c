@@ -980,7 +980,7 @@ static void ffilll(void)
 static void adler32(void)
 {
     uint32_t len = (uint32_t)POP();
-    char *buf = (char *)POP();
+    const uint8_t *buf = cell2pointer(POP());
     uint32_t adler = (uint32_t)POP();
 
     if (buf == NULL) {
@@ -1476,7 +1476,9 @@ arch_of_init(void)
     /* Implementation of filll word (required by BootX) */
     bind_func("filll", ffilll);
 
-    /* Implementation of adler32 word (required by OS 9, BootX) */
+    /* Publish the firmware word in the same vocabulary as filll. */
+    bind_func("adler32", adler32);
+    /* Preserve the historical internal name for existing firmware scripts. */
     bind_func("(adler32)", adler32);
     
     bind_func("platform-boot", boot);

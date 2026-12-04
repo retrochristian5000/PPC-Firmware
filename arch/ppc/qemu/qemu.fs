@@ -149,16 +149,3 @@ defer qemu-platform-reset-all
   \ Clean up before returning to the interpreter
   delete-copyright-property
 ;
-
-\ -------------------------------------------------------------------------
-\ Adler-32 wrapper
-\ -------------------------------------------------------------------------
-
-: adler32 ( adler buf len -- checksum )
-  " (adler32)" $find if
-    execute
-  else
-    ." Can't find " ( adler32-name ) type cr
-    3drop 0
-  then
-;

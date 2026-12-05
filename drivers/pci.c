@@ -1418,6 +1418,84 @@ void ob_pci_enable_bus_master(const pci_config_t *config)
 	pci_config_write16(addr, PCI_COMMAND, cmd);
 }
 
+/*
+ * Keep the Apple-specific names used by platform drivers, but derive PCI
+ * matching names from configuration space rather than stale database text.
+ * PCI Bus Binding to IEEE 1275, rev. 2.1, section 2.5.
+ */
+static void pci_compat_append(char *list, size_t size, size_t *used,
+                              const char *name)
+{
+    size_t len = strlen(name) + 1;
+    size_t pos;
+
+    if (len == 1 || len > size - *used) {
+        return;
+    }
+    for (pos = 0; pos < *used; pos += strlen(list + pos) + 1) {
+        if (!strcmp(list + pos, name)) {
+            return;
+        }
+    }
+    memcpy(list + *used, name, len);
+    *used += len;
+}
+
+static void ob_pci_sawtooth_compatible(phandle_t dev, pci_addr addr,
+                                       const pci_dev_t *pci_dev,
+                                       uint16_t vendor, uint16_t product,
+                                       uint8_t rev, uint32_t class_code)
+{
+    char list[512], name[48];
+    size_t used = 0;
+    const char *alias;
+    uint16_t subvendor, subproduct;
+
+    /* Preserve verified platform aliases ahead of generic PCI matches. */
+    if (pci_dev && pci_dev->compat) {
+        for (alias = pci_dev->compat; *alias; alias += strlen(alias) + 1) {
+            if (strncmp(alias, "pci", 3) && strcmp(alias, "VGA")) {
+                pci_compat_append(list, sizeof(list), &used, alias);
+            } else if (!strcmp(alias, "pci-bridge")) {
+                pci_compat_append(list, sizeof(list), &used, alias);
+            }
+        }
+    }
+
+    /* Type 1 bridge registers at 0x2c are not subsystem IDs. */
+    if ((pci_config_read8(addr, PCI_HEADER_TYPE) & 0x7f) == 0) {
+        subvendor = pci_config_read16(addr, PCI_SUBSYSTEM_VENDOR_ID);
+        subproduct = pci_config_read16(addr, PCI_SUBSYSTEM_ID);
+        if (subvendor && subvendor != 0xffff) {
+            snprintf(name, sizeof(name), "pci%x,%x.%x.%x.%x",
+                     vendor, product, subvendor, subproduct, rev);
+            pci_compat_append(list, sizeof(list), &used, name);
+            snprintf(name, sizeof(name), "pci%x,%x.%x.%x",
+                     vendor, product, subvendor, subproduct);
+            pci_compat_append(list, sizeof(list), &used, name);
+            snprintf(name, sizeof(name), "pci%x,%x", subvendor, subproduct);
+            pci_compat_append(list, sizeof(list), &used, name);
+        }
+    }
+    snprintf(name, sizeof(name), "pci%x,%x.%x", vendor, product, rev);
+    pci_compat_append(list, sizeof(list), &used, name);
+    snprintf(name, sizeof(name), "pci%x,%x", vendor, product);
+    pci_compat_append(list, sizeof(list), &used, name);
+    snprintf(name, sizeof(name), "pciclass,%06x", class_code);
+    pci_compat_append(list, sizeof(list), &used, name);
+    snprintf(name, sizeof(name), "pciclass,%04x", class_code >> 8);
+    pci_compat_append(list, sizeof(list), &used, name);
+
+    if (pci_dev && pci_dev->compat) {
+        for (alias = pci_dev->compat; *alias; alias += strlen(alias) + 1) {
+            if (!strcmp(alias, "VGA")) {
+                pci_compat_append(list, sizeof(list), &used, alias);
+            }
+        }
+    }
+    set_property(dev, "compatible", list, used);
+}
+
 static void ob_pci_add_properties(phandle_t phandle,
                                   pci_addr addr, const pci_dev_t *pci_dev,
                                   const pci_config_t *config, int num_bars)
@@ -1518,7 +1596,7 @@ static void ob_pci_add_properties(phandle_t phandle,
 			push_str(pci_dev->model);
 			fword("model");
 		}
-		if (pci_dev->compat)
+		if (pci_dev->compat && !is_powermac3_1())
 			set_property(dev, "compatible",
 				     pci_dev->compat, pci_compat_len(pci_dev));
 
@@ -1531,6 +1609,11 @@ static void ob_pci_add_properties(phandle_t phandle,
 		if (pci_dev->icells)
 			set_int_property(dev, "#interrupt-cells",
 					      pci_dev->icells);
+	}
+
+	if (is_powermac3_1()) {
+		ob_pci_sawtooth_compatible(dev, addr, pci_dev, vendor_id, device_id,
+					   rev, class_code << 8 | class_prog);
 	}
 
 	pci_set_assigned_addresses(phandle, config, num_bars);

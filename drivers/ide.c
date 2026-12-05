@@ -1481,20 +1481,33 @@ int ob_ide_init(const char *path, uint32_t io_port0, uint32_t ctl_port0,
 
 void ob_ide_quiesce(void)
 {
-	phandle_t ph = 0, xt;
-	struct ide_drive *drive;
+	phandle_t ph = 0;
 
-	while ((ph = dt_iterate_type(ph, "block"))) {
-		xt = find_package_method("drive", ph);
+	while ((ph = dt_iterate_type(ph, DEV_TYPE))) {
+		xt_t xt = find_package_method("chan", ph);
+		struct ide_channel *chan;
+		int i;
 
-		if (xt) {
-			PUSH(xt);
-			fword("execute");
-			drive = cell2pointer(POP());
+		if (!xt)
+			continue;
+		PUSH(xt);
+		fword("execute");
+		chan = cell2pointer(POP());
 
-			ob_ide_select_drive(drive);
-			ob_ide_software_reset(drive);
-			ob_ide_device_type_check(drive);
+		/*
+		 * SRST applies to the whole channel. Do not wait for a drive
+		 * to become idle before issuing the reset that stops it.
+		 */
+		if (chan->drives[0].present)
+			ob_ide_software_reset(&chan->drives[0]);
+		else if (chan->drives[1].present)
+			ob_ide_software_reset(&chan->drives[1]);
+		else
+			continue;
+
+		for (i = 0; i < 2; i++) {
+			if (chan->drives[i].present)
+				ob_ide_device_type_check(&chan->drives[i]);
 		}
 	}
 }

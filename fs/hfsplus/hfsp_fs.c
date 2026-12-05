@@ -24,6 +24,7 @@
 #include "unicode.h"
 #include "blockiter.h"
 #include "libc/diskio.h"
+#include "libc/byteorder.h"
 #include "libc/vsprintf.h"
 
 #define MAC_OS_ROM_CREATOR	0x63687270	/* 'chrp' */
@@ -68,7 +69,8 @@ search_files( record *par, int recursive, match_proc_t proc, const void *match_d
 
 	t.path = NULL;
 
-	record_init_parent( &r, par );
+	if (record_init_parent(&r, par))
+		return 1;
 	do{
 		if( r.record.type == HFSP_FOLDER || r.record.type == HFSP_FILE )
 			ret = (*proc)( &r, par, match_data, &t );
@@ -84,8 +86,12 @@ search_files( record *par, int recursive, match_proc_t proc, const void *match_d
 
 		unicode_uni2asc( name, &r.key.name, sizeof(name));
 
+		pt->path = malloc(strlen(name) + strlen(s2) + 2);
+		if (!pt->path) {
+			free(t.path);
+			return 1;
+		}
 		pt->rec = t.rec;
-		pt->path = malloc( strlen(name) + strlen(s2) + 2 );
 		strcpy( pt->path, name );
 		if( strlen(s2) ) {
 			strcat( pt->path, "\\" );
@@ -104,7 +110,8 @@ root_search_files( volume *vol, int recursive, match_proc_t proc, const void *ma
 {
 	record r;
 
-	record_init_root( &r, &vol->catalog );
+	if (record_init_root(&r, &vol->catalog))
+		return 1;
 	return search_files( &r, recursive, proc, match_data, pt );
 }
 
@@ -153,7 +160,9 @@ match_path( record *r, record *par, const void *match_data, hfsp_file_t *pt )
 	char name[256], *s, *next, *org;
 	int ret=1;
 
- 	next = org = strdup( (char*)match_data );
+	next = org = strdup(match_data);
+	if (!org)
+		return 1;
 	while( (s=strsep( &next, "\\/" )) && !strlen(s) )
 		;
 	if( !s ) {
@@ -184,8 +193,9 @@ match_path( record *r, record *par, const void *match_data, hfsp_file_t *pt )
 				if( pt )
 					pt->rec = *r;
 				ret = 0;
-			} else /* must be a directory */
-				ret = search_files( r, 0, match_path, next, pt );
+			} else if (next && r->record.type == HFSP_FOLDER) {
+				ret = search_files(r, 0, match_path, next, pt);
+			}
 		}
 	}
 	free( org );
@@ -199,62 +209,82 @@ match_path( record *r, record *par, const void *match_data, hfsp_file_t *pt )
 
 /* ( -- success? ) */
 static void
-hfsp_files_open( hfsp_info_t *mi )
+hfsp_files_open(hfsp_info_t *mi)
 {
-	int fd;
 	char *path = my_args_copy();
+	const char *name = path;
+	int fd, status;
+	volume *vol;
+	hfsp_file_t *file;
 
-	if ( ! path )
-		RET( 0 );
+	if (!path)
+		RET(0);
 
-	fd = open_ih( my_parent() );
-	if ( fd == -1 ) {
-		free( path );
-		RET( 0 );
-	}
+	fd = open_ih(my_parent());
+	if (fd == -1)
+		goto free_path;
 
-	mi->vol = malloc( sizeof(volume) );
-	if (volume_open(mi->vol, fd)) {
-		free( path );
-		close_io( fd );
-		RET( 0 );
-	}
+	vol = malloc(sizeof(*vol));
+	if (!vol)
+		goto close_fd;
+	if (volume_open(vol, fd))
+		goto close_volume;
 
-	mi->hfspfile = malloc( sizeof(hfsp_file_t) );
-	
-	/* Leading \\ means system folder. The finder info block has
-	 * the following meaning.
-	 *
-	 *  [0] Prefered boot directory ID
-	 *  [3] MacOS 9 boot directory ID
-	 *  [5] MacOS X boot directory ID
-	 */
-	if( !strncmp(path, "\\\\", 2) ) {
-		int *p = (int*)&(mi->vol)->vol.finder_info[0];
-		int cnid = p[0];
-		/* printk(" p[0] = %x, p[3] = %x, p[5] = %x\n", p[0], p[3], p[5] ); */
-		if( record_init_cnid(&(mi->hfspfile->rec), &(mi->vol)->catalog, cnid) )
-			RET ( 0 );
-		path += 2;
+	file = malloc(sizeof(*file));
+	if (!file)
+		goto close_volume;
+	file->path = NULL;
+	file->pos = 0;
+
+	/* A doubled backslash selects the blessed folder (Finder info word 0). */
+	if (!strncmp(name, "\\\\", 2)) {
+		uint32_t cnid;
+
+		memcpy(&cnid, vol->vol.finder_info, sizeof(cnid));
+		status = record_init_cnid(&file->rec, &vol->catalog,
+					  __be32_to_cpu(cnid));
+		name += 2;
 	} else {
-		record_init_root( &(mi->hfspfile->rec), &(mi->vol)->catalog );
+		status = record_init_root(&file->rec, &vol->catalog);
 	}
+	if (status)
+		goto free_file;
 
-	if( !search_files(&(mi->hfspfile->rec), 0, match_path, path, mi->hfspfile ) )
-		RET ( -1 );
-	
-	RET ( -1 );
+	while (*name == '\\' || *name == '/')
+		name++;
+
+	/* A root-only open is a volume handle for open-nwrom, not a file. */
+	if (*name && search_files(&file->rec, 0, match_path, name, file))
+		goto free_file;
+
+	mi->vol = vol;
+	mi->hfspfile = file;
+	free(path);
+	RET(-1);
+
+free_file:
+	free(file);
+close_volume:
+	volume_close(vol);
+	free(vol);
+close_fd:
+	close_io(fd);
+free_path:
+	free(path);
+	RET(0);
 }
 
 /* ( -- ) */
 static void
-hfsp_files_close( hfsp_info_t *mi )
+hfsp_files_close(hfsp_info_t *mi)
 {
-	volume_close(mi->vol);
+	int fd = mi->vol->os_fd;
 
-	if( mi->hfspfile->path )
-		free( mi->hfspfile->path );
-	free( mi->hfspfile );
+	volume_close(mi->vol);
+	free(mi->vol);
+	close_io(fd);
+	free(mi->hfspfile->path);
+	free(mi->hfspfile);
 }
 
 /* ( buf len -- actlen ) */
@@ -265,6 +295,9 @@ hfsp_files_read( hfsp_info_t *mi )
 	char *buf = (char *)cell2pointer(POP());
 
 	hfsp_file_t *t = mi->hfspfile;
+	if (t->rec.record.type != HFSP_FILE)
+		RET(-1);
+
 	volume *vol = t->rec.tree->vol;
 	UInt32 blksize = vol->blksize;
 	hfsp_cat_file *file = &t->rec.record.u.file;
@@ -317,6 +350,9 @@ hfsp_files_seek( hfsp_info_t *mi )
 	int whence = SEEK_SET;
 
 	hfsp_file_t *t = mi->hfspfile;
+	if (t->rec.record.type != HFSP_FILE)
+		RET(-1);
+
 	hfsp_cat_file *file = &t->rec.record.u.file;
 	int total = file->data_fork.total_size;
 
@@ -351,6 +387,9 @@ hfsp_files_load( hfsp_info_t *mi )
 	char *buf = (char *)cell2pointer(POP());
 
 	hfsp_file_t *t = mi->hfspfile;
+	if (t->rec.record.type != HFSP_FILE)
+		RET(-1);
+
 	volume *vol = t->rec.tree->vol;
 	UInt32 blksize = vol->blksize;
 	hfsp_cat_file *file = &t->rec.record.u.file;

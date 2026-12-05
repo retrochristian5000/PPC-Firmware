@@ -288,6 +288,8 @@ ob_ide_select_drive(struct ide_drive *drive)
 static void
 ob_ide_write_tasklet(struct ide_drive *drive, struct ata_command *cmd)
 {
+	ob_ide_pio_writeb(drive, IDEREG_CONTROL, cmd->control | IDECON_NIEN);
+
 	ob_ide_pio_writeb(drive, IDEREG_FEATURE, cmd->task[1]);
 	ob_ide_pio_writeb(drive, IDEREG_NSECTOR, cmd->task[3]);
 	ob_ide_pio_writeb(drive, IDEREG_SECTOR, cmd->task[7]);
@@ -395,14 +397,17 @@ ob_ide_pio_data_in(struct ide_drive *drive, struct ata_command *cmd)
 		return 1;
 	}
 
-	ob_ide_write_registers(drive, cmd);
+	if (cmd->command == WIN_READ_EXT)
+		ob_ide_write_tasklet(drive, cmd);
+	else
+		ob_ide_write_registers(drive, cmd);
 
 	/*
 	 * now read the data
 	 */
 	bytes = cmd->buflen;
 	do {
-		unsigned count = cmd->buflen;
+		unsigned count = bytes;
 
 		if (count > drive->bs)
 			count = drive->bs;
@@ -537,7 +542,9 @@ ob_ide_pio_packet(struct ide_drive *drive, struct atapi_command *cmd)
 		 * check if the drive wants to transfer data in the same
 		 * direction as we do...
 		 */
-		if ((reason & IREASON_CD) && cmd->data_direction != atapi_ddir_read) {
+		if ((reason & IREASON_CD) ||
+		    cmd->data_direction == atapi_ddir_none ||
+		    !!(reason & IREASON_IO) != (cmd->data_direction == atapi_ddir_read)) {
 			ob_ide_error(drive, stat, "atapi, bad transfer ddir");
 			break;
 		}
@@ -560,13 +567,16 @@ ob_ide_pio_packet(struct ide_drive *drive, struct atapi_command *cmd)
 		ob_ide_400ns_delay(drive);
 	} while (bytes);
 
-	if (cmd->data_direction != atapi_ddir_none)
-		(void) ob_ide_wait_stat(drive, 0, BUSY_STAT, &stat);
+	if (cmd->data_direction != atapi_ddir_none &&
+	    ob_ide_wait_stat(drive, 0, BUSY_STAT | ERR_STAT | DRQ_STAT, &stat)) {
+		cmd->stat = stat;
+		return 1;
+	}
 
 	if (bytes)
 		IDE_DPRINTF("cdb failed, bytes=%d, stat=%x\n", bytes, stat);
 
-	return (stat & ERR_STAT) || bytes;
+	return (stat & (BUSY_STAT | ERR_STAT | DRQ_STAT)) || bytes;
 }
 
 /*
@@ -801,9 +811,8 @@ ob_ide_read_ata_lba48(struct ide_drive *drive, unsigned long long block,
 	cmd->task[8] = (u64) block >> 32;
 	cmd->task[9] = (u64) block >> 40;
 
+	cmd->device_head = 1 << 6;
 	cmd->command = WIN_READ_EXT;
-
-	ob_ide_write_tasklet(drive, cmd);
 
 	return ob_ide_pio_data_in(drive, cmd);
 }

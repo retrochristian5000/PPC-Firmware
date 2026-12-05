@@ -290,6 +290,7 @@ VECTOR( 0x100, "SRE" ):
         b       _entry
 
 trap_error:
+#if defined(CONFIG_PPC_64BITSUPPORT) || defined(__powerpc64__)
 	lis	r1, 0x8000			/* r1=0x80000000 */
 	add.	r1,r1,r1			/* r1=r1+r1 (high 32bit !0) */
 	beq	1f
@@ -297,7 +298,9 @@ trap_error:
 	mfmsr	r1  				/* unset MSR_SF */
 	clrldi	r1,r1,1
 	mtmsrd	r1
+	isync
 1:
+#endif
 	mflr	r3
 	LOAD_REG_FUNC(r4, unexpected_excep)
 	mtctr r4
@@ -424,15 +427,25 @@ real_entry:
 	stw	r7,4(r4)
 	stw	r8,8(r4)
 	stw	r9,12(r4)
-	dcbst	0,r4
-	sync
-	icbi	0,r4
-	sync
 	addi	r5,r5,-16
 	addi	r3,r3,16
 	addi	r4,r4,16
 	cmpwi	r5,0
 	bgt	1b
+
+	/* Publish the copied vectors before invalidating instruction blocks. */
+	li	r3,0
+2:	dcbst	0,r3
+	addi	r3,r3,32
+	cmplw	r3,r4
+	blt	2b
+	sync
+	li	r3,0
+3:	icbi	0,r3
+	addi	r3,r3,32
+	cmplw	r3,r4
+	blt	3b
+	sync
 	isync
 
 	mr r3,r11
@@ -511,10 +524,10 @@ _GLOBAL(saved_stack):
 
 #ifdef __powerpc64__
 #define STKOFF STACKFRAME_MINSIZE
-#define SAVE_SPACE 320
+#define SAVE_SPACE 352 /* 344-byte save area, aligned */
 #else
 #define STKOFF 8
-#define SAVE_SPACE 156
+#define SAVE_SPACE 160 /* 156-byte save area, aligned */
 #endif
 
 GLOBL(of_client_callback):
@@ -535,6 +548,7 @@ GLOBL(of_client_callback):
 	LOAD_REG_IMMEDIATE(r4, saved_stack)
 	PPC_LL  r4, 0(r4)
 	
+	/* The firmware stack must satisfy the C ABI at the call below. */
 	PPC_STLU r4, -SAVE_SPACE(r4)
 	PPC_STL  r1, (STKOFF)(r4)	// save caller stack
 	mr	r1,r4
@@ -651,12 +665,24 @@ GLOBL(of_rtas_end):
 
 /* flush_icache_range( unsigned long start, unsigned long stop) */
 _GLOBAL(flush_icache_range):
+        /* Half-open range [start, stop); do not round an empty range. */
+#ifdef __powerpc64__
+        cmpld   r4,r3
+#else
+        cmplw   r4,r3
+#endif
+        blelr
         li      r5,CACHE_LINE_SIZE-1
         andc    r3,r3,r5
+        addi    r4,r4,-1
+        andc    r4,r4,r5
         subf    r4,r3,r4
-        add     r4,r4,r5
-        srwi.   r4,r4,LG_CACHE_LINE_SIZE
-        beqlr
+#ifdef __powerpc64__
+        srdi    r4,r4,LG_CACHE_LINE_SIZE
+#else
+        srwi    r4,r4,LG_CACHE_LINE_SIZE
+#endif
+        addi    r4,r4,1
         mtctr   r4
         mr      r6,r3
 1:      dcbst   0,r3
@@ -673,12 +699,24 @@ _GLOBAL(flush_icache_range):
 
 /* flush_dcache_range( unsigned long start, unsigned long stop) */
 _GLOBAL(flush_dcache_range):
+        /* Half-open range [start, stop); do not round an empty range. */
+#ifdef __powerpc64__
+        cmpld   r4,r3
+#else
+        cmplw   r4,r3
+#endif
+        blelr
         li      r5,CACHE_LINE_SIZE-1
         andc    r3,r3,r5
+        addi    r4,r4,-1
+        andc    r4,r4,r5
         subf    r4,r3,r4
-        add     r4,r4,r5
-        srwi.   r4,r4,LG_CACHE_LINE_SIZE
-        beqlr
+#ifdef __powerpc64__
+        srdi    r4,r4,LG_CACHE_LINE_SIZE
+#else
+        srwi    r4,r4,LG_CACHE_LINE_SIZE
+#endif
+        addi    r4,r4,1
         mtctr   r4
         mr      r6,r3
 1:      dcbst   0,r3

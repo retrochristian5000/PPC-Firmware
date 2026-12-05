@@ -9,6 +9,7 @@
 #include "config.h"
 #include "kernel/kernel.h"
 #include "context.h"
+#include "boot-layout.h"
 #include "arch/ppc/processor.h"
 #include "arch/ppc/residual.h"
 #include "drivers/drivers.h"
@@ -231,7 +232,8 @@ arch_init_program(void)
        doesn't have a 1:1 virt to phys mapping. So for the moment we use
        the original (pre-context) location just under the MMU hash table
        (SDR1) which is mapped 1:1 and makes the bootloader happy. */
-    ctx->sp = mfsdr1() - 32768 - 65536;
+    ctx->sp = (mfsdr1() & SDR1_HTABORG_MASK) -
+              (BOOT_EXCEPTION_STACK_SIZE + BOOT_STACK_SIZE);
 
     /* Set param */
     feval("load-state >ls.param @");

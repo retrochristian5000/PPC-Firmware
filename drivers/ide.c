@@ -984,6 +984,8 @@ ob_ide_software_reset(struct ide_drive *drive)
 
 	ob_ide_pio_writeb(drive, IDEREG_CONTROL, IDECON_NIEN | IDECON_SRST);
 	ob_ide_400ns_delay(drive);
+	/* ATA software reset requires SRST asserted for at least 5 us. */
+	udelay(5);
 	ob_ide_pio_writeb(drive, IDEREG_CONTROL, IDECON_NIEN);
 	ob_ide_400ns_delay(drive);
 

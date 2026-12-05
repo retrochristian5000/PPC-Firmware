@@ -546,8 +546,15 @@ static int is_ppc64(void)
 #ifdef __powerpc64__
     return 1;
 #elif defined(CONFIG_PPC_64BITSUPPORT)
-    unsigned int pvr = mfpvr();
-    return ((pvr >= 0x330000) && (pvr < 0x70330000));
+    /* Match the 64-bit CPU families supported by ppc_defs in init.c. */
+    switch (mfpvr() & 0xffff0000U) {
+    case 0x00350000U: /* POWER4 */
+    case 0x00390000U: /* 970, early 970FX */
+    case 0x003c0000U: /* 970FX */
+        return 1;
+    default:
+        return 0;
+    }
 #else
     return 0;
 #endif

@@ -334,18 +334,16 @@ macio_nvram_get(char *buf)
 }
 
 static void
-openpic_init(const char *path, phys_addr_t addr)
+openpic_init(void)
 {
         phandle_t dnode;
         int props[2];
-        char buf[128];
 
         fword("new-device");
         push_str("interrupt-controller");
         fword("device-name");
 
-        snprintf(buf, sizeof(buf), "%s/interrupt-controller", path);
-        dnode = find_dev(buf);
+        dnode = get_cur_dev();
         set_property(dnode, "device_type", "open-pic", 9);
         set_property(dnode, "compatible", "chrp,open-pic", 14);
         set_property(dnode, "built-in", "", 0);
@@ -360,11 +358,10 @@ openpic_init(const char *path, phys_addr_t addr)
         fword("finish-device");
 }
 
-static void macio_screamer_init(const char *path)
+static void macio_screamer_init(void)
 {
     phandle_t dnode;
     int props[3];
-    char buf[256];
 
     fword("new-device");
     push_str("sound");
@@ -372,8 +369,7 @@ static void macio_screamer_init(const char *path)
     push_str("soundchip");
     fword("device-type");
 
-    snprintf(buf, sizeof(buf), "%s/sound", path);
-    dnode = find_dev(buf);
+    dnode = get_cur_dev();
     set_property(dnode, "compatible", "screamer\0awacs\0", 15);
 
     /*
@@ -425,11 +421,10 @@ static void macio_screamer_init(const char *path)
     fword("finish-device");
 }
 
-static void davbus_init_sawtooth(const char *path)
+static void davbus_init_sawtooth(void)
 {
     phandle_t dnode;
     int props[6];
-    char buf[128];
 
     if (!is_powermac3_1()) {
         return;
@@ -441,8 +436,7 @@ static void davbus_init_sawtooth(const char *path)
     push_str("soundbus");
     fword("device-type");
 
-    snprintf(buf, sizeof(buf), "%s/davbus", path);
-    dnode = find_dev(buf);
+    dnode = get_cur_dev();
     set_property(dnode, "compatible", "davbus", 7);
     set_property(dnode, "built-in", "", 0);
 
@@ -469,7 +463,7 @@ static void davbus_init_sawtooth(const char *path)
                  (char *)props, 3 * sizeof(props[0]));
     set_property(dnode, "AAPL,clock-id", "dav au45au49", 13);
 
-    macio_screamer_init(buf);
+    macio_screamer_init();
     fword("finish-device");
 }
 
@@ -678,9 +672,9 @@ ob_macio_keylargo_init(const char *path, phys_addr_t addr)
     }
 
     escc_init(path, addr);
-    davbus_init_sawtooth(path);
+    davbus_init_sawtooth();
     macio_ide_init(path, addr, 2);
-    openpic_init(path, addr);
+    openpic_init();
 
     aliases = find_dev("/aliases");
     set_property(aliases, "mac-io", path, strlen(path) + 1);

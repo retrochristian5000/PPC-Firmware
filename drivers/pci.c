@@ -1136,7 +1136,8 @@ static void pci_set_ranges(const pci_config_t *config)
 
 		pci_decode_pci_addr(config->assigned[i],
 				    &flags, &space_code, &mask);
-		ncells += pci_encode_phys_addr(props + ncells, flags, space_code,
+		ncells += pci_encode_phys_addr(props + ncells,
+				     flags | IS_NOT_RELOCATABLE, space_code,
 				     config->dev, 0x10 + i * 4,
 				     config->assigned[i] & ~mask);
 
@@ -2192,6 +2193,37 @@ static void ob_pci_set_interrupt_parent_if_present(const char *path,
     }
 }
 
+/*
+ * MacIO's PCI function belongs to the PCI interrupt domain. Its internal
+ * devices use OpenPIC specifiers instead, independently of package names.
+ */
+static void ob_pci_macio_interrupt_children(phandle_t parent, phandle_t intc)
+{
+    phandle_t child;
+    int len;
+    char *interrupts;
+
+    PUSH(parent);
+    fword("child");
+    child = POP();
+    while (child) {
+        if (child != intc &&
+            !get_property(child, "interrupt-controller", NULL) &&
+            !get_property(child, "interrupt-map", NULL)) {
+            interrupts = get_property(child, "interrupts", &len);
+            if (interrupts && len > 0 && len % (2 * sizeof(u32)) == 0 &&
+                !get_property(child, "interrupt-parent", NULL)) {
+                set_int_property(child, "interrupt-parent", intc);
+            }
+            ob_pci_macio_interrupt_children(child, intc);
+        }
+
+        PUSH(child);
+        fword("peer");
+        child = POP();
+    }
+}
+
 static phandle_t ob_pci_host_set_interrupt_map(phandle_t host)
 {
     /* Set the host bridge interrupt map, returning the phandle
@@ -2214,7 +2246,9 @@ static phandle_t ob_pci_host_set_interrupt_map(phandle_t host)
     if (is_apple()) {
         /* MacIO may be behind a PCI-to-PCI bridge; find its real path. */
         macio = dt_iterate_type(0, "mac-io");
-        if (macio) {
+        if (macio && is_powermac3_1()) {
+            ob_pci_macio_interrupt_children(macio, dnode);
+        } else if (macio) {
             set_int_property(macio, "interrupt-parent", dnode);
             path = get_path_from_ph(macio);
             if (path) {
@@ -2354,14 +2388,15 @@ static void ob_pci_bus_set_interrupt_map(phandle_t pcibus, phandle_t dnode,
     fword("child");
     pci_childnode = POP();
     while (pci_childnode && ncells <= max_cells - 7) {
-        intno = get_int_property(pci_childnode, "interrupts", &len);
-        if (len && intno) {
+        reg = get_property(pci_childnode, "interrupts", &len);
+        if (reg && len == sizeof(u32)) {
+            intno = get_int_property(pci_childnode, "interrupts", NULL);
             reg = get_property(pci_childnode, "reg", &len);
-            if (len && reg) {
+            if (intno >= 1 && intno <= 4 && reg && len >= 5 * sizeof(u32)) {
                 val = (u32 *)reg;
 
-                for (i = 0; i < (len / sizeof(u32)); i += 5) {
-                    addr = val[i];
+                for (i = 0; i + 5 <= len / sizeof(u32); i += 5) {
+                    addr = __be32_to_cpu(val[i]);
 
                     /* Device address is in 1st 32-bit word of encoded PCI address for config space */
                     if ((addr & PCI_RANGE_TYPE_MASK) == PCI_RANGE_CONFIG) {

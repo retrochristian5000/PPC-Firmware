@@ -541,6 +541,7 @@ escc_init(const char *path, phys_addr_t addr)
 
     dnode = get_cur_dev();
     set_int_property(dnode, "#address-cells", 1);
+    set_int_property(dnode, "#size-cells", 1);
     props[0] = __cpu_to_be32(IO_ESCC_OFFSET);
     props[1] = __cpu_to_be32(IO_ESCC_SIZE);
     set_property(dnode, "reg", (char *)&props, sizeof(props));
@@ -566,6 +567,7 @@ escc_init(const char *path, phys_addr_t addr)
 
     dnode = get_cur_dev();
     set_int_property(dnode, "#address-cells", 1);
+    set_int_property(dnode, "#size-cells", 1);
     props[0] = __cpu_to_be32(IO_ESCC_LEGACY_OFFSET);
     props[1] = __cpu_to_be32(IO_ESCC_LEGACY_SIZE);
     set_property(dnode, "reg", (char *)&props, sizeof(props));

@@ -7,12 +7,12 @@
   #define ULONG_SIZE 8
   #define STACKFRAME_MINSIZE 48
   #define STKOFF STACKFRAME_MINSIZE
-  #define SAVE_SPACE 328
+  #define FRAME_SPACE 352 /* 344-byte context image plus padding */
 #else
   #define ULONG_SIZE 4
   #define STACKFRAME_MINSIZE 16
   #define STKOFF 8
-  #define SAVE_SPACE 156
+  #define FRAME_SPACE 160 /* 156-byte context image plus padding */
 #endif
 
 /*
@@ -26,23 +26,23 @@
  */
 
 _GLOBAL(__switch_context):
-	/* save internal stack pointer */
-#ifdef CONFIG_PPC64
-	PPC_STL  r1, -(SAVE_SPACE + 16) + STKOFF(r1)
-#else
-	PPC_STL  r1, -SAVE_SPACE + STKOFF(r1)
-#endif
-	
-#ifdef CONFIG_PPC64
-	PPC_STLU r1, -(SAVE_SPACE + 16)(r1)
-#else
-	PPC_STLU r1, -SAVE_SPACE(r1) /* fits within alignment */
-#endif
-	
-	/* r4, r5 */
+	/* Allocate before saving anything below the incoming stack pointer. */
+	PPC_STLU r1, -FRAME_SPACE(r1)
+	PPC_STL r0, (STKOFF + 3 * ULONG_SIZE)(r1)
+	li	r0,1			/* firmware-to-client switch */
+	b	.Lsave_context
+
+.Lsave_return_context:
+	PPC_STLU r1, -FRAME_SPACE(r1)
+	PPC_STL r0, (STKOFF + 3 * ULONG_SIZE)(r1)
+	li	r0,0			/* client-to-firmware return */
+
+.Lsave_context:
 	PPC_STL r4, (STKOFF + 9 * ULONG_SIZE)(r1)
 	PPC_STL r5, (STKOFF + 10 * ULONG_SIZE)(r1)
-	
+	PPC_LL  r4, 0(r1)
+	PPC_STL r4, STKOFF(r1)
+
 	/* link register */
 	mflr	r4
 	PPC_STL  r4, PPC_LR_STKOFF(r1)
@@ -50,7 +50,6 @@ _GLOBAL(__switch_context):
 	
 	PPC_STL  r3,  (STKOFF + 5 * ULONG_SIZE)(r1)
 	PPC_STL  r2,  (STKOFF + 4 * ULONG_SIZE)(r1)
-	PPC_STL  r0,  (STKOFF + 3 * ULONG_SIZE)(r1)
 	
 	/* ctr, cr and xer */
 	mfctr	r4
@@ -88,6 +87,13 @@ _GLOBAL(__switch_context):
 	PPC_STL  r30,  (STKOFF + 35 * ULONG_SIZE)(r1)
 	PPC_STL  r31,  (STKOFF + 36 * ULONG_SIZE)(r1)
 	
+	/* Only a firmware-to-client switch publishes the suspended OF stack. */
+	cmpwi	r0,0
+	beq	.Lswap_context
+	LOAD_REG_IMMEDIATE(r4, saved_stack)
+	PPC_STL r1, 0(r4)
+
+.Lswap_context:
 	/* swap context */
 	LOAD_REG_IMMEDIATE(r4, __context)
 	PPC_LL   r5, 0(r4)
@@ -163,4 +169,4 @@ __set_context:
 	
 _GLOBAL(__exit_context):
 	/* Get back to the original context */
-	b	__switch_context
+	b	.Lsave_return_context

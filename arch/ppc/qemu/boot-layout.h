@@ -22,8 +22,10 @@
 
 #ifdef __powerpc64__
 #define BOOT_CONTEXT_SP_OFFSET 48
+#define BOOT_CLIENT_LINKAGE_SIZE 112
 #else
 #define BOOT_CONTEXT_SP_OFFSET 8
+#define BOOT_CLIENT_LINKAGE_SIZE 32
 #endif
 
 #endif

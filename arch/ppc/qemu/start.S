@@ -517,7 +517,8 @@ real_entry:
 	b	1b
 
         .data
-_GLOBAL(saved_stack):
+        .balign 8
+GLOBL(saved_stack):
         DATA_LONG(0)
         
         .previous
@@ -525,9 +526,11 @@ _GLOBAL(saved_stack):
 #ifdef __powerpc64__
 #define STKOFF STACKFRAME_MINSIZE
 #define SAVE_SPACE 352 /* 344-byte save area, aligned */
+#define CALLBACK_LINKAGE_SIZE 112
 #else
 #define STKOFF 8
 #define SAVE_SPACE 160 /* 156-byte save area, aligned */
+#define CALLBACK_LINKAGE_SIZE 16
 #endif
 
 GLOBL(of_client_callback):
@@ -547,7 +550,13 @@ GLOBL(of_client_callback):
 	/* restore OF stack */
 	LOAD_REG_IMMEDIATE(r4, saved_stack)
 	PPC_LL  r4, 0(r4)
-	
+#ifdef __powerpc64__
+	cmpdi	r4,0
+#else
+	cmpwi	r4,0
+#endif
+	beq	.Lcallback_no_stack
+
 	/* The firmware stack must satisfy the C ABI at the call below. */
 	PPC_STLU r4, -SAVE_SPACE(r4)
 	PPC_STL  r1, (STKOFF)(r4)	// save caller stack
@@ -599,7 +608,10 @@ GLOBL(of_client_callback):
 	ld  r2, 8(r2)
 #endif
 	
+	/* Keep the C callee linkage/parameter area outside the register image. */
+	PPC_STLU r1, -CALLBACK_LINKAGE_SIZE(r1)
 	bl	BRANCH_LABEL(of_client_interface)
+	addi	r1,r1,CALLBACK_LINKAGE_SIZE
 	
 	/* restore r5 - r31 */
 	PPC_LL  r5,  (STKOFF + 10 * ULONG_SIZE)(r1)
@@ -644,7 +656,12 @@ GLOBL(of_client_callback):
 	
 	/* restore caller stack */
 	PPC_LL  r1,  (STKOFF)(r1)
-	
+	b	.Lcallback_return
+
+.Lcallback_no_stack:
+	li	r3,-1			/* CIF transport failure */
+
+.Lcallback_return:
 	PPC_LL  r4, PPC_LR_STKOFF(r1)
 	mtlr	r4
 	PPC_LL  r4, STKOFF(r1)

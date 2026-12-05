@@ -8,6 +8,9 @@ on:
       - 'arch/ppc/qemu/context.c'
       - 'arch/ppc/qemu/context.h'
       - 'arch/ppc/qemu/switch.S'
+      - 'arch/ppc/qemu/start.S'
+      - 'arch/ppc/qemu/boot-layout.h'
+      - 'tests/test-ppc-stack-handoff.py'
       - 'tests/test-ppc-context-abi.bash'
       - '.github/workflows/ppc-context-abi.yml'
   workflow_dispatch:
@@ -34,3 +37,6 @@ jobs:
 
       - name: Exercise PPC32/PPC64 context ABI
         run: bash tests/test-ppc-context-abi.bash
+
+      - name: Check client and firmware stack handoff
+        run: python3 tests/test-ppc-stack-handoff.py

@@ -30,6 +30,8 @@ void __exit_context(void); /* assembly routine */
 
 void entry(void);
 void of_client_callback(void);
+void __switch_context(void);
+extern unsigned long saved_stack;
 
 /*
  * Main context structure
@@ -233,7 +235,10 @@ arch_init_program(void)
        the original (pre-context) location just under the MMU hash table
        (SDR1) which is mapped 1:1 and makes the bootloader happy. */
     ctx->sp = (mfsdr1() & SDR1_HTABORG_MASK) -
-              (BOOT_EXCEPTION_STACK_SIZE + BOOT_STACK_SIZE);
+              (BOOT_EXCEPTION_STACK_SIZE + BOOT_STACK_SIZE +
+               BOOT_CLIENT_LINKAGE_SIZE);
+    /* The client linkage area must not overlap the firmware stack. */
+    memset((void *)ctx->sp, 0, BOOT_CLIENT_LINKAGE_SIZE);
 
     /* Set param */
     feval("load-state >ls.param @");
@@ -265,18 +270,16 @@ struct context *switch_to(struct context *ctx)
 {
     volatile struct context *save;
     struct context *ret;
-    unsigned int lr;
+    unsigned long previous_stack = saved_stack;
 
     debug("switching to new context:\n");
     save = __context;
     __context = ctx;
 
-    asm __volatile__ ("mflr %%r9\n\t"
-                      "stw %%r9, %0\n\t"
-                      "bl __switch_context\n\t"
-                      "lwz %%r9, %0\n\t"
-                      "mtlr %%r9\n\t" : "=m" (lr) : "m" (lr) : "%r9" );
-    
+    /* A real ABI call preserves the caller's native-width LR and stack. */
+    __switch_context();
+    saved_stack = previous_stack;
+
     ret = __context;
     __context = (struct context *)save;
     return ret;

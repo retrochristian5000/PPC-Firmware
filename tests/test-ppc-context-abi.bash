@@ -17,20 +17,18 @@ for required in clang grep ln mktemp; do
 done
 
 # The assembly context image is anchored at struct context + STKOFF. On
-# PPC32, switch.S stores r31 at STKOFF + 36 * 4 = byte 152 and reserves
-# 156 bytes total. The C structure therefore needs a distinct word at byte
-# 152 for r31, with optional parameters starting at byte 156.
+# PPC32 stores r31 at byte 152 in the 156-byte C context image.
+# The assembly frame reserves 160 bytes to preserve stack alignment.
 grep -Fq '#define STKOFF 8' "$SWITCH_S"
-grep -Fq '#define SAVE_SPACE 156' "$SWITCH_S"
+grep -Fq '#define FRAME_SPACE 160' "$SWITCH_S"
 grep -Eq 'PPC_STL[[:space:]]+r31,[[:space:]]+\(STKOFF \+ 36 \* ULONG_SIZE\)\(r1\)' "$SWITCH_S"
 
 # PPC64 uses a 48-byte linkage area. The context image must therefore place
 # the saved r1 at byte 48, the entry PC at byte 56, and the final r31 slot at
-# byte 336. switch.S adds 16 bytes to SAVE_SPACE for CONFIG_PPC64, so the
-# PPC64 SAVE_SPACE value must be 328 to reserve the complete 344-byte image.
+# byte 336. The 344-byte image fits in the aligned 352-byte frame.
 grep -Fq '#define STACKFRAME_MINSIZE 48' "$SWITCH_S"
 grep -Fq '#define STKOFF STACKFRAME_MINSIZE' "$SWITCH_S"
-grep -Fq '#define SAVE_SPACE 328' "$SWITCH_S"
+grep -Fq '#define FRAME_SPACE 352' "$SWITCH_S"
 
 # GCC -mcall-sysv-noeabi and LLVM's PPC SVR4 lowering both require a
 # 16-byte-aligned C stack. init_context constructs r1 manually, so it must
@@ -85,7 +83,7 @@ _Static_assert(__builtin_offsetof(struct context, param) == 156,
 #endif
 SOURCE
 
-clang --target=powerpc-none-elf -m32 -mcpu=604 -msoft-float \
+clang --target=powerpc-none-elf -m32 -mcpu=7400 -msoft-float \
     -ffreestanding -fno-pic -fno-pie -fsyntax-only \
     -I"$ROOT" "$scratch/layout.c"
 clang --target=powerpc64-none-elf -m64 -mcpu=970 -msoft-float \
@@ -107,7 +105,7 @@ cat > "$scratch/ppc64/include/autoconf.h" <<'EOF64'
 #define CONFIG_PPC64 1
 EOF64
 
-clang --target=powerpc-none-elf -m32 -mcpu=604 -msoft-float \
+clang --target=powerpc-none-elf -m32 -mcpu=7400 -msoft-float \
     -E -P -x assembler-with-cpp -I"$scratch/ppc32/include" \
     "$SWITCH_S" > "$scratch/switch-ppc32.i"
 clang --target=powerpc64-none-elf -m64 -mcpu=970 -msoft-float \
@@ -115,7 +113,7 @@ clang --target=powerpc64-none-elf -m64 -mcpu=970 -msoft-float \
     "$SWITCH_S" > "$scratch/switch-ppc64.i"
 
 for preprocessed in "$scratch/switch-ppc32.i" "$scratch/switch-ppc64.i"; do
-    if grep -Eq '(^|[^[:alnum:]_])(STKOFF|ULONG_SIZE|SAVE_SPACE)([^[:alnum:]_]|$)' \
+    if grep -Eq '(^|[^[:alnum:]_])(STKOFF|ULONG_SIZE|FRAME_SPACE)([^[:alnum:]_]|$)' \
         "$preprocessed"; then
         printf 'error: unresolved PPC context ABI macro survived preprocessing: %s\n' \
             "$preprocessed" >&2

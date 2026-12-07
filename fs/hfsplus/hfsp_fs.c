@@ -16,6 +16,7 @@
  */
 
 #include "config.h"
+#include "libopenbios/bootdiag.h"
 #include "libopenbios/bindings.h"
 #include "fs/fs.h"
 #include "libhfsp.h"
@@ -132,6 +133,30 @@ match_file( record *r, record *parent, const void *match_data, hfsp_file_t *pt )
 	return ret;
 }
 
+/* Finder information contains big-endian catalog IDs, not host pointers. */
+static uint32_t
+hfsp_blessed_cnid(const volume *vol, unsigned int word)
+{
+	uint32_t cnid;
+	memcpy(&cnid, vol->vol.finder_info + word * sizeof(cnid), sizeof(cnid));
+	return __be32_to_cpu(cnid);
+}
+
+static int
+hfsp_blessed_folder(volume *vol, unsigned int word, record *folder)
+{
+	uint32_t cnid = hfsp_blessed_cnid(vol, word);
+
+	if (!cnid || record_init_cnid(folder, &vol->catalog, cnid) ||
+	    folder->record.type != HFSP_FOLDER_THREAD) {
+		BOOT_WARN("HFS+: Finder word %u CNID=%u is not a blessed folder\n",
+			  word, cnid);
+		return 1;
+	}
+	BOOT_DIAG("HFS+: Finder word %u blessed folder CNID=%u\n", word, cnid);
+	return 0;
+}
+
 static int
 match_rom( record *r, record *par, const void *match_data, hfsp_file_t *pt )
 {
@@ -139,6 +164,12 @@ match_rom( record *r, record *par, const void *match_data, hfsp_file_t *pt )
 	FInfo *fi = &file->user_info;
 	int ret = 1;
 	char buf[256];
+
+	/* Restrict the preferred search to the blessed directory, while keeping
+	 * the full root-relative path constructed by search_files(). */
+	if (match_data &&
+	    r->key.parent_cnid != *(const uint32_t *)match_data)
+		return 1;
 
 	if( r->record.type == HFSP_FILE && fi->fdCreator == MAC_OS_ROM_CREATOR && fi->fdType == MAC_OS_ROM_TYPE ) {
 		ret = search_files( par, 0, match_file, "System", NULL )
@@ -238,11 +269,7 @@ hfsp_files_open(hfsp_info_t *mi)
 
 	/* A doubled backslash selects the blessed folder (Finder info word 0). */
 	if (!strncmp(name, "\\\\", 2)) {
-		uint32_t cnid;
-
-		memcpy(&cnid, vol->vol.finder_info, sizeof(cnid));
-		status = record_init_cnid(&file->rec, &vol->catalog,
-					  __be32_to_cpu(cnid));
+		status = hfsp_blessed_folder(vol, 0, &file->rec);
 		name += 2;
 	} else {
 		status = record_init_root(&file->rec, &vol->catalog);
@@ -449,11 +476,41 @@ hfsp_files_get_path( hfsp_info_t *mi )
 static void
 hfsp_files_open_nwrom( hfsp_info_t *mi )
 {
-	/* Switch to an existing ROM image file on the fs! */
-	if( !root_search_files(mi->vol, 1, match_rom, NULL, mi->hfspfile) )
-		RET ( -1 );
+	/* open-nwrom specifically wants Mac OS 9, not the active OS X folder.
+	 * Try Finder word 3, then word 0, before the historical broad search. */
+	hfsp_file_t found = { 0 };
+	record folder;
+	uint32_t previous = 0;
+	unsigned int words[] = { 3, 0 };
+	unsigned int i;
+	int status = 1;
 
-	RET ( 0 );
+	for (i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+		uint32_t cnid = hfsp_blessed_cnid(mi->vol, words[i]);
+
+		if (!cnid || cnid == previous)
+			continue;
+		previous = cnid;
+		if (hfsp_blessed_folder(mi->vol, words[i], &folder))
+			continue;
+		status = root_search_files(mi->vol, 1, match_rom, &cnid, &found);
+		if (!status) {
+			BOOT_DIAG("HFS+: Mac OS ROM found in blessed CNID=%u\n", cnid);
+			break;
+		}
+	}
+	if (status) {
+		BOOT_DIAG("HFS+: falling back to volume ROM search\n");
+		status = root_search_files(mi->vol, 1, match_rom, NULL, &found);
+	}
+	if (status) {
+		BOOT_WARN("HFS+: Mac OS ROM not found\n");
+		RET(0);
+	}
+
+	free(mi->hfspfile->path);
+	*mi->hfspfile = found;
+	RET(-1);
 }
 
 /* ( -- cstr|0 ) */

@@ -16,6 +16,7 @@
  */
 
 #include "config.h"
+#include "libopenbios/bootdiag.h"
 #include "libopenbios/bindings.h"
 #include "fs/fs.h"
 #include "libc/vsprintf.h"
@@ -46,6 +47,7 @@ typedef struct {
 typedef struct {
 	hfsvol *vol;
 	hfscommon *common;
+	int fd;
 } hfs_info_t;
 
 DECLARE_NODE( hfs, 0, sizeof(hfs_info_t), "+/packages/hfs-files" );
@@ -53,6 +55,14 @@ DECLARE_NODE( hfs, 0, sizeof(hfs_info_t), "+/packages/hfs-files" );
 /************************************************************************/
 /*	Search Functions						*/
 /************************************************************************/
+
+static unsigned long
+hfs_fourcc(const char code[4])
+{
+	const unsigned char *p = (const unsigned char *)code;
+	return ((unsigned long)p[0] << 24) | ((unsigned long)p[1] << 16) |
+		((unsigned long)p[2] << 8) | p[3];
+}
 
 static int
 _find_file( hfsvol *vol, const char *path, unsigned long type, unsigned long creator )
@@ -67,7 +77,8 @@ _find_file( hfsvol *vol, const char *path, unsigned long type, unsigned long cre
 	while( ret && !hfs_readdir(dir, &ent) ) {
 		if( ent.flags & HFS_ISDIR )
 			continue;
-		ret = !(*(unsigned long*)ent.u.file.type == type && *(unsigned long*)ent.u.file.creator == creator );
+		ret = !(hfs_fourcc(ent.u.file.type) == type &&
+			hfs_fourcc(ent.u.file.creator) == creator);
 	}
 
 	hfs_closedir( dir );
@@ -77,18 +88,24 @@ _find_file( hfsvol *vol, const char *path, unsigned long type, unsigned long cre
 
 /* ret: 0=success, 1=not_found, 2=not_a_dir */
 static int
-_search( hfsvol *vol, const char *path, const char *sname, hfsfile **ret_fd )
+_search( hfsvol *vol, const char *path, const char *sname, hfsfile **ret_fd,
+	 int recursive )
 {
 	hfsdir *dir;
 	hfsdirent ent;
 	int topdir=0, status = 1;
 	char *p, buf[256];
 
-	strncpy( buf, path, sizeof(buf) );
-	if( buf[strlen(buf)-1] != ':' )
-		strncat( buf, ":", sizeof(buf) - 1 );
-	buf[sizeof(buf)-1] = 0;
-	p = buf + strlen( buf );
+	size_t len = strlen(path);
+
+	if (!len || len >= sizeof(buf) - 1)
+		return 1;
+	memcpy(buf, path, len + 1);
+	if (buf[len - 1] != ':') {
+		buf[len++] = ':';
+		buf[len] = 0;
+	}
+	p = buf + len;
 
 	if( !(dir=hfs_opendir(vol, path)) )
 		return 2;
@@ -101,10 +118,16 @@ _search( hfsvol *vol, const char *path, const char *sname, hfsfile **ret_fd )
 		*p = 0;
 		topdir = 0;
 
-		strncat( buf, ent.name, sizeof(buf) - 1);
-		if( (status=_search(vol, buf, sname, ret_fd)) != 2 )
+		if (strlen(ent.name) >= sizeof(buf) - (size_t)(p - buf))
 			continue;
+		strcpy(p, ent.name);
+		if (ent.flags & HFS_ISDIR) {
+			if (recursive)
+				status = _search(vol, buf, sname, ret_fd, 1);
+			continue;
+		}
 		topdir = 1;
+		status = 1;
 
 		/* name search? */
 		if( sname ) {
@@ -112,8 +135,8 @@ _search( hfsvol *vol, const char *path, const char *sname, hfsfile **ret_fd )
 			continue;
 		}
 
-		type = *(unsigned long*)ent.u.file.type;
-		creator = *(unsigned long*)ent.u.file.creator;
+		type = hfs_fourcc(ent.u.file.type);
+		creator = hfs_fourcc(ent.u.file.creator);
 
 		/* look for Mac OS ROM, System and Finder in the same directory */
 		if( type == MAC_OS_ROM_TYPE && creator == MAC_OS_ROM_CREATOR ) {
@@ -134,14 +157,34 @@ _search( hfsvol *vol, const char *path, const char *sname, hfsfile **ret_fd )
 }
 
 static hfsfile *
-_do_search( hfs_info_t *mi, const char *sname )
+_do_search(hfs_info_t *mi, const char *sname)
 {
-	hfsvol *vol = hfs_getvol( NULL );
+	hfsvol *vol = mi->vol;
+	hfsvolent ent;
+	hfsfile *file = NULL;
+	unsigned long saved_cwd = hfs_getcwd(vol);
 
+	/* A valid blessing is authoritative for the first search. */
+	if (!hfs_vstat(vol, &ent) && ent.blessed &&
+	    !hfs_setcwd(vol, ent.blessed)) {
+		if (!_search(vol, ":", sname, &file, 0) && file)
+			BOOT_DIAG("HFS: ROM found from blessed CNID=%lu\n", ent.blessed);
+	}
+	if (!file && !hfs_setcwd(vol, HFS_CNID_ROOTDIR)) {
+		BOOT_DIAG("HFS: falling back to volume ROM search\n");
+		(void)_search(vol, ":", sname, &file, 1);
+	}
+	hfs_setcwd(vol, saved_cwd);
+	if (!file)
+		return NULL;
+
+	if (mi->common->type == DIR)
+		hfs_closedir(mi->common->dir);
+	else
+		hfs_close(mi->common->file);
 	mi->common->type = FILE;
-	(void)_search( vol, ":", sname, &mi->common->file );
-
-	return mi->common->file;
+	mi->common->file = file;
+	return file;
 }
 
 
@@ -222,124 +265,119 @@ dir_fs( file_desc_t *fd )
 
 /* ( -- success? ) */
 static void
-hfs_files_open( hfs_info_t *mi )
+hfs_files_open(hfs_info_t *mi)
 {
-	int fd;
 	char *path = my_args_copy();
+	char *name = path, *next;
+	char buf[HFS_MAX_FLEN + 1];
+	hfscommon *common;
+	hfsvol *vol;
+	int fd;
 
-	const char *s;
-	char buf[256];
+	if (!path)
+		RET(0);
+	fd = open_ih(my_parent());
+	if (fd == -1)
+		goto free_path;
+	vol = hfs_mount(fd, 0);
+	if (!vol)
+		goto close_fd;
 
-	fd = open_ih( my_parent() );
-	if ( fd == -1 ) {
-		free( path );
-		RET( 0 );
-	}
-
-	mi->vol = hfs_mount(fd, 0);
-	if (!mi->vol) {
-		RET( 0 );
-	}
-
-	if( !strncmp(path, "\\\\", 2) ) {
+	if (!strncmp(name, "\\\\", 2)) {
 		hfsvolent ent;
 
-		/* \\ is an alias for the (blessed) system folder */
-		if( hfs_vstat(mi->vol, &ent) < 0 || hfs_setcwd(mi->vol, ent.blessed) ) {
-			free(path);
-			RET( -1 );
+		if (hfs_vstat(vol, &ent) < 0) {
+			BOOT_WARN("HFS: cannot read blessed folder metadata\n");
+			goto unmount;
 		}
-		path += 2;
-	} else {
-		hfs_chdir( mi->vol, ":" );
-	}
-
-	mi->common = malloc(sizeof(hfscommon));
-	if (!mi->common) {
-		free(path);
-		RET( 0 );
-	}
-
-	if (strcmp(path, "\\") == 0) {
-		/* root directory is in fact ":" */
-		mi->common->dir = hfs_opendir(mi->vol, ":");
-		mi->common->type = DIR;
-		free(path);
-		RET( -1 );
-	}
-
-	if (path[strlen(path) - 1] == '\\') {
-		path[strlen(path) - 1] = 0;
-	}
-
-	for( path-- ;; ) {
-		int n;
-
-		s = ++path;
-		path = strchr(s, '\\');
-		if( !path || !path[1])
-			break;
-		n = MIN( sizeof(buf)-1, (path-s) );
-		if( !n )
-			continue;
-
-		strncpy( buf, s, n );
-		buf[n] = 0;
-		if( hfs_chdir(mi->vol, buf) ) {
-			free(mi->common);
-			free(path);
-			RET( 0 );
+		if (!ent.blessed || hfs_setcwd(vol, ent.blessed)) {
+			BOOT_WARN("HFS: blessed folder CNID=%lu missing or invalid\n",
+				  ent.blessed);
+			goto unmount;
 		}
+		BOOT_DIAG("HFS: blessed folder CNID=%lu\n", ent.blessed);
+		name += 2;
+	} else if (hfs_setcwd(vol, HFS_CNID_ROOTDIR)) {
+		goto unmount;
 	}
 
-	/* support the ':filetype' syntax */
-	if( *s == ':' ) {
-		unsigned long id, oldid = hfs_getcwd(mi->vol);
+	common = malloc(sizeof(*common));
+	if (!common)
+		goto unmount;
+
+	while (*name == '\\')
+		name++;
+	/* Keep path as the allocation owner; only advance name. */
+	while ((next = strchr(name, '\\')) != NULL) {
+		size_t len = next - name;
+
+		if (len > HFS_MAX_FLEN)
+			goto free_common;
+		memcpy(buf, name, len);
+		buf[len] = 0;
+		if (len && hfs_chdir(vol, buf))
+			goto free_common;
+		name = next + 1;
+		while (*name == '\\')
+			name++;
+	}
+
+	if (!*name) {
+		common->type = DIR;
+		common->dir = hfs_opendir(vol, ":");
+		if (!common->dir)
+			goto free_common;
+	} else if (*name == ':' && strlen(name) == 5) {
 		hfsdirent ent;
-		hfsdir *dir;
+		hfsdir *dir = hfs_opendir(vol, ":");
 
-		s++;
-		id = oldid;
-		hfs_dirinfo( mi->vol, &id, buf );
-		hfs_setcwd( mi->vol, id );
-
-		if( !(dir=hfs_opendir(mi->vol, buf)) ) {
-			free(mi->common);
-			free(path);
-			RET( 0 );
-		}
-		hfs_setcwd( mi->vol, oldid );
-
-		while( !hfs_readdir(dir, &ent) ) {
-			if( ent.flags & HFS_ISDIR )
-				continue;
-			if( !strncmp(s, ent.u.file.type, 4) ) {
-				mi->common->type = FILE;
-				mi->common->file = hfs_open( mi->vol, ent.name );
-				break;
+		if (!dir)
+			goto free_common;
+		common->type = FILE;
+		common->file = NULL;
+		while (!hfs_readdir(dir, &ent)) {
+			if (!(ent.flags & HFS_ISDIR) &&
+			    !memcmp(name + 1, ent.u.file.type, 4)) {
+				common->file = hfs_open(vol, ent.name);
+				if (common->file)
+					break;
 			}
 		}
-		hfs_closedir( dir );
-		free(path);
-		RET( -1 );
+		hfs_closedir(dir);
+		if (!common->file) {
+			BOOT_WARN("HFS: file type %.4s not found in selected folder\n",
+				  name + 1);
+			goto free_common;
+		}
+	} else {
+		if (*name == ':')
+			goto free_common;
+		common->dir = hfs_opendir(vol, name);
+		if (common->dir) {
+			common->type = DIR;
+		} else {
+			common->type = FILE;
+			common->file = hfs_open(vol, name);
+			if (!common->file)
+				goto free_common;
+		}
 	}
 
-	mi->common->dir = hfs_opendir(mi->vol, s);
-	if (!mi->common->dir) {
-		mi->common->file = hfs_open( mi->vol, s );
-		if (mi->common->file == NULL) {
-			free(mi->common);
-			free(path);
-			RET( 0 );
-		}
-		mi->common->type = FILE;
-		free(path);
-		RET( -1 );
-	}
-	mi->common->type = DIR;
+	mi->vol = vol;
+	mi->common = common;
+	mi->fd = fd;
 	free(path);
-	
-	RET( -1 );
+	RET(-1);
+
+free_common:
+	free(common);
+unmount:
+	hfs_umount(vol);
+close_fd:
+	close_io(fd);
+free_path:
+	free(path);
+	RET(0);
 }
 
 /* ( -- ) */
@@ -352,6 +390,8 @@ hfs_files_close( hfs_info_t *mi )
 	else if (common->type == DIR)
 		hfs_closedir( common->dir );
 	free(common);
+	hfs_umount(mi->vol);
+	close_io(mi->fd);
 }
 
 /* ( buf len -- actlen ) */
@@ -430,38 +470,39 @@ hfs_files_open_nwrom( hfs_info_t *mi )
 
 /* ( -- cstr ) */
 static void
-hfs_files_get_path( hfs_info_t *mi )
+hfs_files_get_path(hfs_info_t *mi)
 {
-	char buf[256], buf2[256];
-	hfscommon *common = mi->common;
-	hfsvol *vol = hfs_getvol( NULL );
+	char buf[256], name[HFS_MAX_FLEN + 1];
 	hfsdirent ent;
-	int start, ns;
-	unsigned long id;
+	size_t start = sizeof(buf) - 1, len;
+	unsigned long id, previous;
 
-	if (common->type != FILE)
-		RET( 0 );
+	if (mi->common->type != FILE || hfs_fstat(mi->common->file, &ent))
+		RET(0);
 
-	hfs_fstat( common->file, &ent );
-	start = sizeof(buf) - strlen(ent.name) - 1;
-	if( start <= 0 )
-		RET ( 0 );
-	strcpy( buf+start, ent.name );
+	buf[start] = 0;
+	len = strlen(ent.name);
+	if (len >= start)
+		RET(0);
+	start -= len;
+	memcpy(buf + start, ent.name, len);
 	buf[--start] = '\\';
 
-	ns = start;
-	for( id=ent.parid ; !hfs_dirinfo(vol, &id, buf2) ; ) {
-		start = ns;
-		ns -= strlen(buf2);
-		if( ns <= 0 )
-			RET( 0 );
-		strcpy( buf+ns, buf2 );
-		buf[--ns] = buf[start] = '\\';
+	/* Build a volume-relative path without including the volume name. */
+	for (id = ent.parid; id != HFS_CNID_ROOTDIR; ) {
+		previous = id;
+		if (hfs_dirinfo(mi->vol, &id, name) || id == previous ||
+		    id < HFS_CNID_ROOTDIR)
+			RET(0);
+		len = strlen(name);
+		if (!len || len >= start)
+			RET(0);
+		start -= len;
+		memcpy(buf + start, name, len);
+		buf[--start] = '\\';
 	}
-	if( strlen(buf) >= sizeof(buf) )
-		RET( 0 );
 
-	RET( pointer2cell(strdup(buf+start)) );
+	RET(pointer2cell(strdup(buf + start)));
 }
 
 /* ( -- cstr ) */

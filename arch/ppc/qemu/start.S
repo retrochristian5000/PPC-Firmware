@@ -421,6 +421,41 @@ no_64bit:
 real_entry:
 	isync
 #elif defined(CONFIG_PPC32_BE)
+	/* Reject unsupported PVRs before touching RAM or setting up a PPC32 MMU.
+	 * Keep this list in sync with the 32-bit entries of ppc_defs[]. */
+	mfspr	r3,287
+	srwi	r3,r3,16
+	cmplwi	r3,0x0004
+	beq	.Lstrict_cpu_ok
+	cmplwi	r3,0x0009
+	beq	.Lstrict_cpu_ok
+	cmplwi	r3,0x000a
+	beq	.Lstrict_cpu_ok
+	cmplwi	r3,0x0008
+	beq	.Lstrict_cpu_ok
+	cmplwi	r3,0x1008
+	beq	.Lstrict_cpu_ok
+	cmplwi	r3,0x7000
+	beq	.Lstrict_cpu_ok
+	cmplwi	r3,0x7002
+	beq	.Lstrict_cpu_ok
+	cmplwi	r3,0x000c
+	beq	.Lstrict_cpu_ok
+	cmplwi	r3,0x800c
+	beq	.Lstrict_cpu_ok
+	cmplwi	r3,0x8000
+	beq	.Lstrict_cpu_ok
+	cmplwi	r3,0x8001
+	beq	.Lstrict_cpu_ok
+	cmplwi	r3,0x8002
+	beq	.Lstrict_cpu_ok
+	cmplwi	r3,0x8003
+	beq	.Lstrict_cpu_ok
+	cmplwi	r3,0x8004
+	beq	.Lstrict_cpu_ok
+GLOBL(early_boot_bad_cpu):
+	b	early_boot_bad_cpu
+.Lstrict_cpu_ok:
 	/* The dedicated PPC32 ROM never executes a 64-bit MSR operation. */
 	li	r0,0
 	mtmsr	r0

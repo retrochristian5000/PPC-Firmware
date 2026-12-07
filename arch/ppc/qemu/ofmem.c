@@ -375,6 +375,7 @@ next_evicted_slot(void)
     return r;
 }
 
+#if defined(__powerpc64__) || defined(CONFIG_PPC_64BITSUPPORT)
 static void
 hash_page_64(unsigned long ea, phys_addr_t phys, ucell mode)
 {
@@ -382,7 +383,8 @@ hash_page_64(unsigned long ea, phys_addr_t phys, ucell mode)
     uint64_t htab_mask, mask, avpn;
     unsigned long pgaddr;
     int i, found;
-    unsigned int vsid, vsid_sh, sdr, sdr_sh, sdr_mask;
+    unsigned int vsid, vsid_sh, sdr_sh, sdr_mask;
+    unsigned long sdr;
     mPTE_64_t *pp;
 
     vsid = (ea >> 28) + SEGR_BASE;
@@ -447,7 +449,8 @@ unhash_page_64(unsigned long ea)
     uint64_t htab_mask, mask, avpn;
     unsigned long pgaddr;
     int i;
-    unsigned int vsid, vsid_sh, sdr, sdr_sh, sdr_mask;
+    unsigned int vsid, vsid_sh, sdr_sh, sdr_mask;
+    unsigned long sdr;
     mPTE_64_t *pp;
 
     vsid = (ea >> 28) + SEGR_BASE;
@@ -478,10 +481,12 @@ unhash_page_64(unsigned long ea)
     asm volatile("sync" ::: "memory");
 }
 
+#endif /* native or bridge PPC64 */
+
+#ifndef __powerpc64__
 static void
 hash_page_32(unsigned long ea, phys_addr_t phys, ucell mode)
 {
-#ifndef __powerpc64__
     volatile uint32_t *upte;
     unsigned long cmp, hash1;
     int i, vsid, found;
@@ -523,13 +528,11 @@ hash_page_32(unsigned long ea, phys_addr_t phys, ucell mode)
     asm volatile("sync" ::: "memory");
     asm volatile("tlbie %0" :: "r"(ea) : "memory");
     asm volatile("sync" ::: "memory");
-#endif
 }
-
+ 
 static void
 unhash_page_32(unsigned long ea)
 {
-#ifndef __powerpc64__
     unsigned long *upte, cmp, hash1;
     int i, vsid;
     mPTE_t *pp;
@@ -554,8 +557,8 @@ unhash_page_32(unsigned long ea)
     asm volatile("sync" ::: "memory");
     asm volatile("tlbie %0" :: "r"(ea));
     asm volatile("sync" ::: "memory");
-#endif
 }
+#endif /* !__powerpc64__ */
 
 static int is_ppc64(void)
 {
@@ -579,18 +582,30 @@ static int is_ppc64(void)
 /* XXX Remove these ugly constructs when legacy 64-bit support is dropped. */
 static void hash_page(unsigned long ea, phys_addr_t phys, ucell mode)
 {
+#ifdef __powerpc64__
+    hash_page_64(ea, phys, mode);
+#elif defined(CONFIG_PPC_64BITSUPPORT)
     if (is_ppc64())
         hash_page_64(ea, phys, mode);
     else
         hash_page_32(ea, phys, mode);
+#else
+    hash_page_32(ea, phys, mode);
+#endif
 }
 
 static void unhash_page(unsigned long ea)
 {
+#ifdef __powerpc64__
+    unhash_page_64(ea);
+#elif defined(CONFIG_PPC_64BITSUPPORT)
     if (is_ppc64())
         unhash_page_64(ea);
     else
         unhash_page_32(ea);
+#else
+    unhash_page_32(ea);
+#endif
 }
 
 void
@@ -640,6 +655,7 @@ extern char _bss[], _ebss[];
 
 static void patch_rfi(void)
 {
+#if defined(CONFIG_PPC_64BITSUPPORT) && !defined(__powerpc64__)
     uint32_t* ptr;
     uint32_t* vec_start = (uint32_t*) 0x100UL;
     uint32_t* vec_end = (uint32_t*) (__vectors_end - __vectors);
@@ -652,6 +668,7 @@ static void patch_rfi(void)
             *ptr = RFID;
     }
     flush_icache_range((char*) vec_start , (char*) vec_end);
+#endif
 }
 
 /************************************************************************/
@@ -746,7 +763,7 @@ setup_mmu(unsigned long ramsize)
 
     sr_base = SEGR_USER | SEGR_BASE ;
     for (i = 0; i < 16; i++) {
-        int j = i << 28;
+        unsigned long j = (unsigned long)i << 28;
         asm volatile("mtsrin %0,%1" :: "r" (sr_base + i), "r" (j));
     }
 

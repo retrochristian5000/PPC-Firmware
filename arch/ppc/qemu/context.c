@@ -232,11 +232,9 @@ arch_init_program(void)
        fails soon after setting up virt to phys mappings with the default
        stack. My best guess is that this is because the malloc() heap
        doesn't have a 1:1 virt to phys mapping. So for the moment we use
-       the original (pre-context) location just under the MMU hash table
-       (SDR1) which is mapped 1:1 and makes the bootloader happy. */
-    ctx->sp = (mfsdr1() & SDR1_HTABORG_MASK) -
-              (BOOT_EXCEPTION_STACK_SIZE + BOOT_STACK_SIZE +
-               BOOT_CLIENT_LINKAGE_SIZE);
+       the original identity-mapped client stack, independently of SDR1. */
+    ctx->sp = ofmem_arch_get_heap_top() +
+              (BOOT_CLIENT_STACK_SIZE - BOOT_CLIENT_LINKAGE_SIZE);
     /* The client linkage area must not overlap the firmware stack. */
     memset((void *)ctx->sp, 0, BOOT_CLIENT_LINKAGE_SIZE);
 

@@ -72,6 +72,22 @@ get_hash_base(void)
     return (mfsdr1() & SDR1_HTABORG_MASK);
 }
 
+/* SDR1 is client-visible; the boot allocations must remain stationary. */
+static unsigned long firmware_hash_base;
+
+static inline unsigned long
+get_boot_hash_base(void)
+{
+    unsigned long base;
+
+    if (mfmsr() & MSR_DR)
+        return firmware_hash_base;
+
+    /* Reset and real-mode exceptions already use SPRG0 as stack top. */
+    asm volatile("mfsprg0 %0" : "=r"(base));
+    return base;
+}
+
 static inline unsigned long
 get_rom_base(void)
 {
@@ -82,14 +98,14 @@ get_rom_base(void)
 static unsigned long
 get_ram_top(void)
 {
-    return get_hash_base() - (BOOT_EXCEPTION_STACK_SIZE + BOOT_STACK_SIZE +
-                              BOOT_CLIENT_STACK_SIZE) - OFMEM_SIZE;
+    return get_boot_hash_base() - (BOOT_EXCEPTION_STACK_SIZE + BOOT_STACK_SIZE +
+                                   BOOT_CLIENT_STACK_SIZE) - OFMEM_SIZE;
 }
 
 static unsigned long get_heap_top(void)
 {
-    return get_hash_base() - (BOOT_EXCEPTION_STACK_SIZE + BOOT_STACK_SIZE +
-                              BOOT_CLIENT_STACK_SIZE);
+    return get_boot_hash_base() - (BOOT_EXCEPTION_STACK_SIZE + BOOT_STACK_SIZE +
+                                   BOOT_CLIENT_STACK_SIZE);
 }
 
 static inline size_t ALIGN_SIZE(size_t x, size_t a)
@@ -735,6 +751,8 @@ setup_mmu(unsigned long ramsize)
     asm volatile("sync" ::: "memory");
     mtmsr(mfmsr() | MSR_IR | MSR_DR);
     asm volatile("isync" ::: "memory");
+    /* Store in the writable firmware shadow, not the physical PROM. */
+    firmware_hash_base = hash_base;
 }
 
 void
@@ -746,10 +764,10 @@ ofmem_init(void)
     ofmem_claim_phys(0, 4 * PAGE_SIZE, 0);
     ofmem_claim_virt(0, 4 * PAGE_SIZE, 0);
 
-    /* Map everything at the top of physical RAM 1:1, minus the OpenBIOS ROM in RAM copy */
-    ofmem_claim_phys(get_ram_top(), get_hash_base() + HASH_SIZE - get_ram_top(), 0);
-    ofmem_claim_virt(get_ram_top(), get_hash_base() + HASH_SIZE - get_ram_top(), 0);
-    ofmem_map(get_ram_top(), get_ram_top(), get_hash_base() + HASH_SIZE - get_ram_top(), 0);
+    /* Reserve the original boot allocations, regardless of live SDR1. */
+    ofmem_claim_phys(get_ram_top(), get_boot_hash_base() + HASH_SIZE - get_ram_top(), 0);
+    ofmem_claim_virt(get_ram_top(), get_boot_hash_base() + HASH_SIZE - get_ram_top(), 0);
+    ofmem_map(get_ram_top(), get_ram_top(), get_boot_hash_base() + HASH_SIZE - get_ram_top(), 0);
     
     /* Map the OpenBIOS ROM in RAM copy */
     ofmem_claim_phys(ofmem->ramsize - OF_CODE_SIZE, OF_CODE_SIZE, 0);

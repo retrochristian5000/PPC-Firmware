@@ -817,21 +817,43 @@ static int unmap_page_range( ucell virt, ucell size )
 	return 0;
 }
 
+/* Round the entire byte range, including the initial page offset. */
+static int ofmem_page_span(ucell addr, ucell size, ucell *span)
+{
+    const ucell mask = ~(ucell)(PAGE_SIZE - 1);
+    ucell last, distance;
+
+    if (!size) {
+        *span = 0;
+        return 0;
+    }
+    if (size - 1 > (ucell)-1 - addr)
+        return -1;
+
+    last = addr + (size - 1);
+    distance = (last & mask) - (addr & mask);
+    if (distance > (ucell)-1 - PAGE_SIZE)
+        return -1;
+    *span = distance + PAGE_SIZE;
+    return 0;
+}
+
 int ofmem_map( phys_addr_t phys, ucell virt, ucell size, ucell mode )
 {
 	/* printk("+ofmem_map: %08lX --> %08lX (size %08lX, mode 0x%02X)\n",
 	   virt, phys, size, mode ); */
 
-	if( (phys & (PAGE_SIZE - 1)) || (virt & (PAGE_SIZE - 1)) || (size & (PAGE_SIZE - 1)) ) {
+    if (!size)
+        return 0;
+    /* A page translation cannot change the byte offset within a page. */
+    if ((phys & (PAGE_SIZE - 1)) != (virt & (PAGE_SIZE - 1)) ||
+        ofmem_page_span(virt, size, &size) != 0)
+        return -1;
 
-		OFMEM_TRACE("ofmem_map: Bad parameters ("
-				FMT_plx " " FMT_ucellx " " FMT_ucellx ")\n",
-				phys, virt, size );
-
-		phys &= PAGE_MASK;
-		virt &= PAGE_MASK;
-		size = (size + (PAGE_SIZE - 1)) & PAGE_MASK;
-	}
+    phys &= ~(phys_addr_t)(PAGE_SIZE - 1);
+    virt &= ~(ucell)(PAGE_SIZE - 1);
+    if (size - 1 > (phys_addr_t)-1 - phys)
+        return -1;
 
 #if defined(OFMEM_FILL_RANGE)
 	{
@@ -862,12 +884,11 @@ int ofmem_unmap( ucell virt, ucell size )
 	OFMEM_TRACE("ofmem_unmap " FMT_ucellx " " FMT_ucellx "\n",
 			virt, size );
 
-	if( (virt & (PAGE_SIZE - 1)) || (size & (PAGE_SIZE - 1)) ) {
-		/* printk("ofmem_unmap: Bad parameters (%08lX %08lX)\n",
-				virt, size ); */
-		virt &= PAGE_MASK;
-		size = (size + (PAGE_SIZE - 1)) & PAGE_MASK;
-	}
+    if (!size)
+        return 0;
+    if (ofmem_page_span(virt, size, &size) != 0)
+        return -1;
+    virt &= ~(ucell)(PAGE_SIZE - 1);
 
 	/* remove translations and unmap pages */
 	return unmap_page_range(virt, size);

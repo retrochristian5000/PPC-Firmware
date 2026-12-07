@@ -15,6 +15,7 @@
  */
 
 #include "config.h"
+#include "libopenbios/bootdiag.h"
 #include "libopenbios/bindings.h"
 #include "libopenbios/load.h"
 #include "mac-parts.h"
@@ -92,6 +93,31 @@ macparts_field_equals_ignore_case(const char *field, size_t field_size,
 	return value_len == field_size || field[value_len] == '\0';
 }
 
+/* Map entries may use 512-byte units on a hybrid optical disc even
+ * when the driver descriptor describes larger device blocks. */
+static ducell
+macparts_disk_size(u32 blocks, unsigned int device_bs)
+{
+	return (ducell)blocks * device_bs;
+}
+
+static int
+macparts_map_count_valid(u32 count, ducell disk_size, unsigned int map_bs)
+{
+	/* Leave room for incrementing the signed partition index. */
+	return map_bs >= sizeof(part_entry_t) && count > 0 &&
+		count < 0x7fffffffU &&
+		((ducell)count + 1) * map_bs <= disk_size;
+}
+
+static int
+macparts_boot_extent_valid(ducell partition_size, ducell boot_offset,
+			   ducell boot_size)
+{
+	return boot_size && boot_offset <= partition_size &&
+		boot_size <= partition_size - boot_offset;
+}
+
 /* ( open -- flag ) */
 static void
 macparts_open( macparts_info_t *di )
@@ -100,14 +126,14 @@ macparts_open( macparts_info_t *di )
 	char *parstr = NULL, *argstr = NULL;
 	char *tmpstr;
 	int argstr_owned = 0;
-	int bs, parnum=-1, apple_parnum=-1;
+	int bs, device_bs, map_count, parnum=-1, apple_parnum=-1;
 	int parlist[2], parlist_size = 0;
 	desc_map_t dmap;
 	part_entry_t par;
 	int ret = 0, i = 0, j = 0;
 	int want_bootcode = 0;
 	phandle_t ph;
-	ducell offs = 0, size = (ducell)-1;
+	ducell offs = 0, size = (ducell)-1, disk_size;
 
 	DPRINTF("macparts_open '%s'\n", str ? str : "" );
 
@@ -157,32 +183,57 @@ macparts_open( macparts_info_t *di )
 	di->filesystem_ph = 0;
 	di->read_xt = find_parent_method("read");
 	di->seek_xt = find_parent_method("seek");
-	if (!di->read_xt || !di->seek_xt)
+	if (!di->read_xt || !di->seek_xt) {
+		BOOT_WARN("APM: parent device lacks read or seek method\n");
 		goto out;
+	}
 
-	if (macparts_parent_seek(di, 0) != 0)
+	if (macparts_parent_seek(di, 0) != 0 ||
+	    macparts_parent_read(di, &dmap, sizeof(dmap)) != sizeof(dmap)) {
+		BOOT_WARN("APM: cannot read driver descriptor at byte zero\n");
 		goto out;
-	if (macparts_parent_read(di, &dmap, sizeof(dmap)) != sizeof(dmap))
+	}
+	if (__be16_to_cpu(dmap.sbSig) != DESC_MAP_SIGNATURE) {
+		BOOT_WARN("APM: invalid driver descriptor signature 0x%x\n",
+			  (unsigned int)__be16_to_cpu(dmap.sbSig));
 		goto out;
+	}
 
 	/* partition maps might support multiple block sizes; in this case,
 	 * pmPyPartStart is typically given in terms of 512 byte blocks.
 	 */
-	bs = __be16_to_cpu(dmap.sbBlockSize);
-	if (!bs)
+	device_bs = __be16_to_cpu(dmap.sbBlockSize);
+	if (device_bs < (int)sizeof(part_entry_t) || device_bs % 512) {
+		BOOT_WARN("APM: unsupported descriptor block size %d\n", device_bs);
 		goto out;
+	}
+	disk_size = macparts_disk_size(__be32_to_cpu(dmap.sbBlkCount), device_bs);
+	bs = device_bs;
 	if (bs != 512) {
 		if (macparts_parent_seek(di, 512) == 0 &&
 		    macparts_parent_read(di, &par, sizeof(par)) == sizeof(par) &&
 		    __be16_to_cpu(par.pmSig) == DESC_PART_SIGNATURE)
 			bs = 512;
 	}
-	if (macparts_parent_seek(di, (ducell)bs) != 0)
+	if (macparts_parent_seek(di, (ducell)bs) != 0 ||
+	    macparts_parent_read(di, &par, sizeof(par)) != sizeof(par)) {
+		BOOT_WARN("APM: cannot read first map entry at byte %d\n", bs);
 		goto out;
-	if (macparts_parent_read(di, &par, sizeof(par)) != sizeof(par))
+	}
+	if (__be16_to_cpu(par.pmSig) != DESC_PART_SIGNATURE) {
+		BOOT_WARN("APM: first map entry has signature 0x%x (expected 0x504d)\n",
+			  (unsigned int)__be16_to_cpu(par.pmSig));
 		goto out;
-        if (__be16_to_cpu(par.pmSig) != DESC_PART_SIGNATURE)
+	}
+	if (!macparts_map_count_valid(__be32_to_cpu(par.pmMapBlkCnt), disk_size, bs)) {
+		BOOT_WARN("APM: invalid map count %u for device size 0x%llx, map block %d\n",
+			  (unsigned int)__be32_to_cpu(par.pmMapBlkCnt),
+			  (unsigned long long)disk_size, bs);
 		goto out;
+	}
+	map_count = __be32_to_cpu(par.pmMapBlkCnt);
+	BOOT_DIAG("APM: device block=%d map block=%d capacity=0x%llx entries=%d\n",
+		  device_bs, bs, (unsigned long long)disk_size, map_count);
 
 	/*
 	 * Implement partition selection as per the PowerPC Microprocessor CHRP bindings
@@ -191,7 +242,7 @@ macparts_open( macparts_info_t *di )
 	if (argstr == NULL || parnum == 0) {
 		/* According to the spec, partition 0 as well as no arguments means the whole disk */
 		offs = 0;
-		size = (ducell)__be32_to_cpu(dmap.sbBlkCount) * bs;
+		size = disk_size;
 
 		di->blocksize = (unsigned int)bs;
 
@@ -206,16 +257,21 @@ macparts_open( macparts_info_t *di )
 
 	} else if (parnum == -1) {
 
-		DPRINTF("mac-parts: counted %d partitions\n", __be32_to_cpu(par.pmMapBlkCnt));
-
-		/* No partition was explicitly requested so let's find a suitable partition... */
-		for (i = 1; i <= __be32_to_cpu(par.pmMapBlkCnt); i++) {
-			if (macparts_parent_seek(di, (ducell)bs * i) != 0)
+		/* Freeze the scan length from the first valid map entry. */
+		for (i = 1; i <= map_count; i++) {
+			if (macparts_parent_seek(di, (ducell)bs * i) != 0 ||
+			    macparts_parent_read(di, &par, sizeof(par)) != sizeof(par)) {
+				BOOT_WARN("APM: cannot read map entry %d of %d\n", i, map_count);
 				break;
-			if (macparts_parent_read(di, &par, sizeof(par)) != sizeof(par))
-				break;
-			if ( __be16_to_cpu(par.pmSig) != DESC_PART_SIGNATURE ||
-                            !__be32_to_cpu(par.pmPartBlkCnt) )
+			}
+			if (__be16_to_cpu(par.pmSig) != DESC_PART_SIGNATURE) {
+				BOOT_WARN("APM: invalid signature in map entry %d\n", i);
+				continue;
+			}
+			if (__be32_to_cpu(par.pmMapBlkCnt) != (u32)map_count)
+				BOOT_WARN("APM: entry %d reports map count %u; using initial %d\n",
+					  i, (unsigned int)__be32_to_cpu(par.pmMapBlkCnt), map_count);
+			if (!__be32_to_cpu(par.pmPartBlkCnt))
 				continue;
 
 			DPRINTF("found partition %d type: %.*s with status %x\n", i,
@@ -266,10 +322,17 @@ macparts_open( macparts_info_t *di )
 		
 	} else {
 		/* Another partition was explicitly requested */
+		if (parnum < 1 || parnum > map_count) {
+			BOOT_WARN("APM: partition %d outside map (1..%d)\n", parnum, map_count);
+			goto out;
+		}
 		parlist[parlist_size++] = parnum;
 		
 		DPRINTF("Partition %d explicitly requested\n", parnum);
 	}
+
+	if (!parlist_size)
+		BOOT_WARN("APM: no CHRP or Apple fallback candidate among %d entries\n", map_count);
 
 	/* Attempt to use our CHRP partition, optionally followed by our Apple OF fallback partition */
 	for (j = 0; j < parlist_size; j++) {
@@ -282,6 +345,7 @@ macparts_open( macparts_info_t *di )
 	    if (macparts_parent_seek(di, (ducell)bs * parnum) != 0 ||
 		macparts_parent_read(di, &par, sizeof(par)) != sizeof(par) ||
 		__be16_to_cpu(par.pmSig) != DESC_PART_SIGNATURE) {
+		BOOT_WARN("APM: cannot read selected partition %d\n", parnum);
 		ret = 0;
 		continue;
 	    }
@@ -289,7 +353,8 @@ macparts_open( macparts_info_t *di )
 	    if(! ((__be32_to_cpu(par.pmPartStatus) & kPartitionAUXIsValid) &&
 			(__be32_to_cpu(par.pmPartStatus) & kPartitionAUXIsAllocated) &&
 			(__be32_to_cpu(par.pmPartStatus) & kPartitionAUXIsReadable)) ) {
-		DPRINTF("WARNING: Partition %d is not valid, allocated and readable\n", parnum);
+		BOOT_WARN("APM: partition %d status=0x%x lacks valid/allocated/readable flags\n",
+			  parnum, (unsigned int)__be32_to_cpu(par.pmPartStatus));
 	    }
 	    
 	    ret = -1;
@@ -297,16 +362,30 @@ macparts_open( macparts_info_t *di )
 	    offs = (ducell)__be32_to_cpu(par.pmPyPartStart) * bs;
 	    size = (ducell)__be32_to_cpu(par.pmPartBlkCnt) * bs;
 	    
+	    if (!size || offs > disk_size || size > disk_size - offs) {
+		BOOT_WARN("APM: partition %d has invalid extent (offset=0x%llx size=0x%llx)\n",
+			  parnum, (unsigned long long)offs, (unsigned long long)size);
+		ret = 0;
+		continue;
+	    }
+	    BOOT_DIAG("APM: partition %d type=%.*s offset=0x%llx size=0x%llx\n",
+		      parnum, (int)sizeof(par.pmPartType), par.pmPartType,
+		      (unsigned long long)offs, (unsigned long long)size);
+
 	    if (want_bootcode) {
-		/* If size == 0 then fail because we requested bootcode but it doesn't exist */
-		size = (ducell)__be32_to_cpu(par.pmBootSize);
-		if (!size) {
+		ducell boot_offset = (ducell)__be32_to_cpu(par.pmLgBootStart) * bs;
+		ducell boot_size = __be32_to_cpu(par.pmBootSize);
+
+		if (!macparts_boot_extent_valid(size, boot_offset, boot_size)) {
+		    BOOT_WARN("APM: partition %d has absent or out-of-range %%BOOT payload\n",
+			      parnum);
 		    ret = 0;
-		    goto out;
+		    continue;
 		}
 
 		/* Adjust seek position so 0 = start of bootcode */
-		offs += (ducell)__be32_to_cpu(par.pmLgBootStart) * bs;
+		offs += boot_offset;
+		size = boot_size;
 
 		di->bootcode_addr = __be32_to_cpu(par.pmBootLoad);
 		di->bootcode_entry = __be32_to_cpu(par.pmBootEntry);
@@ -339,6 +418,8 @@ macparts_open( macparts_info_t *di )
 
 		    DPRINTF("mac-parts: filesystem found on partition %d with ph " FMT_ucellx " and args %s\n", parnum, ph, argstr);
 		    di->filesystem_ph = ph;
+		    BOOT_DIAG("APM: filesystem found on partition %d (phandle=0x%lx)\n",
+			      parnum, (unsigned long)ph);
 		    
 		    /* In case no partition was specified, set a special selected-partition-args property
 		       giving the device parameters that we can use to generate bootpath */
@@ -380,6 +461,8 @@ macparts_open( macparts_info_t *di )
 		    /* Here we have a valid partition; however if we tried to pass in a file argument for a
 		       partition that doesn't contain a filesystem, then we must fail */
 		    if (strlen(argstr)) {
+			BOOT_WARN("APM: partition %d has no recognized filesystem for requested file\n",
+				  parnum);
 			ret = 0;
 		    }
 	    }

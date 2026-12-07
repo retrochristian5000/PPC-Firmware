@@ -635,6 +635,8 @@ isi_exception(void)
 
 extern char __vectors[];
 extern char __vectors_end[];
+extern char __rom_vectors_end[], __rom_text_start[], __rom_text_end[];
+extern char _bss[], _ebss[];
 
 static void patch_rfi(void)
 {
@@ -655,6 +657,26 @@ static void patch_rfi(void)
 /************************************************************************/
 /*	init / cleanup							*/
 /************************************************************************/
+
+static void copy_rom_shadow(char *ram, const char *rom,
+                            size_t bss_start, size_t bss_end,
+                            size_t vectors_end, size_t text_start,
+                            size_t text_end)
+{
+    const size_t nvram_end = OF_NVRAM_OFFSET + OF_NVRAM_SIZE;
+
+    /* Neither the device aperture nor NOLOAD BSS is ROM data. */
+    memcpy(ram, rom, OF_NVRAM_OFFSET);
+    memset(ram + OF_NVRAM_OFFSET, 0, OF_NVRAM_SIZE);
+    memcpy(ram + nvram_end, rom + nvram_end, bss_start - nvram_end);
+    memset(ram + bss_start, 0, bss_end - bss_start);
+    memcpy(ram + bss_end, rom + bss_end, OF_CODE_SIZE - bss_end);
+
+    /* Real-mode addresses name the RAM backing before relocation. */
+    flush_icache_range(ram, ram + vectors_end);
+    flush_icache_range(ram + text_start, ram + text_end);
+    flush_icache_range(ram + OF_CODE_SIZE - 4, ram + OF_CODE_SIZE);
+}
 
 void
 setup_mmu(unsigned long ramsize)
@@ -703,12 +725,12 @@ setup_mmu(unsigned long ramsize)
     memset(ofmem, 0, sizeof(ofmem_t));
     ofmem->ramsize = ramsize;
 
-    /* Do not read device registers while copying the firmware image. */
-    memcpy((void *)get_rom_base(), (void *)OF_CODE_START, OF_NVRAM_OFFSET);
-    memset((void *)(get_rom_base() + OF_NVRAM_OFFSET), 0, OF_NVRAM_SIZE);
-    memcpy((void *)(get_rom_base() + OF_NVRAM_OFFSET + OF_NVRAM_SIZE),
-           (void *)OF_NVRAM_END,
-           OF_CODE_SIZE - OF_NVRAM_OFFSET - OF_NVRAM_SIZE);
+    copy_rom_shadow((char *)get_rom_base(), (const char *)OF_CODE_START,
+                    (uintptr_t)_bss - OF_CODE_START,
+                    (uintptr_t)_ebss - OF_CODE_START,
+                    (uintptr_t)__rom_vectors_end - OF_CODE_START,
+                    (uintptr_t)__rom_text_start - OF_CODE_START,
+                    (uintptr_t)__rom_text_end - OF_CODE_START);
 
     patch_rfi();
 

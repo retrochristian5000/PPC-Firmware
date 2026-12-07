@@ -40,6 +40,7 @@ SECTIONS
     _start = BASE_ADDR + 0x0100;
     .text.vectors ALIGN(4096): {
         KEEP(*(.text.vectors))
+        __rom_vectors_end = .;
     } :vectors
     ASSERT(__vectors == BASE_ADDR && __reset_vector == _start,
            "OpenBIOS reset entry misplaced")
@@ -51,8 +52,10 @@ SECTIONS
     . = TEXT_ADDR;
     /* Normal sections */
     .text ALIGN(4096): {
+        __rom_text_start = .;
         *(.text)
         *(.text.*)
+        __rom_text_end = .;
     } :text
 
     .rodata ALIGN(4096): {
@@ -97,6 +100,10 @@ SECTIONS
      * detached at the final four bytes of the 32-bit address space, so
      * aligning after it would create 0x100000000 and wrap _end to zero in an
      * ELF32 symbol table. */
+    ASSERT(_bss >= TEXT_ADDR && _ebss >= _bss && _ebss <= HRESET_ADDR,
+           "OpenBIOS BSS outside firmware payload")
+    ASSERT(__rom_text_end <= _bss,
+           "OpenBIOS executable text overlaps BSS")
     _end = .;
     ASSERT(_end <= HRESET_ADDR, "OpenBIOS payload overlaps hard reset vector")
 

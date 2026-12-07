@@ -15,6 +15,7 @@
  */
 
 #include "config.h"
+#include "libopenbios/bootdiag.h"
 #include "kernel/kernel.h"
 #include "libopenbios/bindings.h"
 #include "libopenbios/initprogram.h"
@@ -44,6 +45,7 @@ void init_program(void)
 
 #ifdef CONFIG_LOADER_AOUT
 	if (is_aout((struct exec *)cell2pointer(addr))) {
+		BOOT_DIAG("loader: a.out at %lx\n", (unsigned long)addr);
 		aout_init_program();
 		return;
 	}
@@ -51,6 +53,7 @@ void init_program(void)
 
 #ifdef CONFIG_LOADER_BOOTCODE
 	if (is_bootcode((char *)cell2pointer(addr))) {
+		BOOT_DIAG("loader: raw %%BOOT at %lx\n", (unsigned long)addr);
 		bootcode_init_program();
 		return;
 	}
@@ -58,6 +61,7 @@ void init_program(void)
 
 #ifdef CONFIG_LOADER_BOOTINFO
 	if (is_bootinfo((char *)cell2pointer(addr))) {
+		BOOT_DIAG("loader: CHRP bootinfo at %lx\n", (unsigned long)addr);
 		bootinfo_init_program();
 		return;
 	}
@@ -65,6 +69,7 @@ void init_program(void)
 
 #ifdef CONFIG_LOADER_ELF
 	if (is_elf((Elf_ehdr *)cell2pointer(addr))) {
+		BOOT_DIAG("loader: ELF at %lx\n", (unsigned long)addr);
 		elf_init_program();
 		return;
 	}
@@ -72,6 +77,7 @@ void init_program(void)
 
 #ifdef CONFIG_LOADER_FCODE
 	if (is_fcode((unsigned char *)cell2pointer(addr))) {
+		BOOT_DIAG("loader: FCode at %lx\n", (unsigned long)addr);
 		fcode_init_program();
 		return;
 	}
@@ -79,6 +85,7 @@ void init_program(void)
 
 #ifdef CONFIG_LOADER_FORTH
 	if (is_forth((char *)cell2pointer(addr))) {
+		BOOT_DIAG("loader: Forth at %lx\n", (unsigned long)addr);
 		forth_init_program();
 		return;
 	}
@@ -86,6 +93,7 @@ void init_program(void)
 
 #ifdef CONFIG_LOADER_XCOFF
 	if (is_xcoff((COFF_filehdr_t *)cell2pointer(addr))) {
+		BOOT_DIAG("loader: XCOFF at %lx\n", (unsigned long)addr);
 		xcoff_init_program();
 		return;
 	}
@@ -93,11 +101,13 @@ void init_program(void)
 
 #ifdef CONFIG_LOADER_PREP
 	if (is_prep((char *)cell2pointer(addr))) {
+		BOOT_DIAG("loader: PReP at %lx\n", (unsigned long)addr);
 		prep_init_program();
 		return;
 	}
 #endif
 
+	BOOT_DIAG("no recognized payload at %lx\n", (unsigned long)addr);
 }
 
 void init_fcode_context(void)

@@ -7,6 +7,7 @@
  */
 
 #include "config.h"
+#include "libopenbios/bootdiag.h"
 #include "kernel/kernel.h"
 #include "context.h"
 #include "boot-layout.h"
@@ -288,6 +289,9 @@ unsigned int start_elf(void)
 {
     volatile struct context *ctx = __context;
 
+    BOOT_DIAG("enter client pc=%lx sp=%lx cif=%lx MSR=%lx SDR1=%lx\n",
+              ctx->pc, ctx->sp, ctx->regs[REG_R5], mfmsr(), mfsdr1());
     ctx = switch_to((struct context *)ctx);
+    BOOT_DIAG("client returned r3=%lx\n", ctx->regs[REG_R3]);
     return ctx->regs[REG_R3];
 }

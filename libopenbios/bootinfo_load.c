@@ -15,6 +15,7 @@
  */
 
 #include "config.h"
+#include "libopenbios/bootdiag.h"
 #include "libopenbios/bindings.h"
 #include "libopenbios/bootinfo_load.h"
 #include "libopenbios/ofmem.h"
@@ -168,12 +169,12 @@ bootinfo_init_program(void)
 
 	bootscript = malloc(size);
 	if (bootscript == NULL) {
-		DPRINTF("Can't malloc %d bytes\n", size);
+		BOOT_DIAG("bootinfo allocation failed: %d bytes\n", size);
 		return;
 	}
 
 	if (!is_bootinfo(base)) {
-		DPRINTF("Not a valid bootinfo memory image\n");
+		BOOT_DIAG("invalid bootinfo memory image\n");
                 free(bootscript);
 		return;
 	}
@@ -261,8 +262,10 @@ bootinfo_init_program(void)
 	/* If the payload is bootinfo then we execute it immediately */
 	if (scriptvalid) {
 		DPRINTF("bootscript: %s\n", bootscript);
+		BOOT_DIAG("evaluating CHRP boot script (%d bytes)\n", scriptlen);
 		feval(bootscript);
+		BOOT_DIAG("CHRP boot script returned\n");
 	}
 	else
-		DPRINTF("Unable to parse bootinfo bootscript\n");
+		BOOT_DIAG("unable to parse CHRP boot script\n");
 }

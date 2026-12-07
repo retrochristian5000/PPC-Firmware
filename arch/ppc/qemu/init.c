@@ -21,6 +21,7 @@
  */
 
 #include "config.h"
+#include "libopenbios/bootdiag.h"
 #include "libopenbios/openbios.h"
 #include "libopenbios/bindings.h"
 #include "libopenbios/console.h"
@@ -892,6 +893,8 @@ arch_go(void)
     phandle_t ph;
     xt_t xt;
 
+    BOOT_DIAG("preparing client handoff (arch-go)\n");
+
     /* Insert copyright property for MacOS 9 and below */
     if (find_dev("/rom/macos")) {
         fword("insert-copyright-property");
@@ -1139,6 +1142,7 @@ arch_of_init(void)
     }
 
     feval("0 to my-self");
+    BOOT_DIAG("PCI discovery complete\n");
 #endif
 
     printk("\n");
@@ -1356,6 +1360,12 @@ arch_of_init(void)
     cpu = id_cpu();
     cpu->initfn(cpu);
     printk("CPU type %s\n", cpu->name);
+    BOOT_DIAG("PVR=%08x MSR=%lx SDR1=%lx\n",
+              mfpvr(), mfmsr(), mfsdr1());
+    BOOT_DIAG("clock=%u bus=%u timebase=%u Hz\n",
+              fw_cfg_read_i32(FW_CFG_PPC_CLOCKFREQ),
+              fw_cfg_read_i32(FW_CFG_PPC_BUSFREQ),
+              fw_cfg_read_i32(FW_CFG_PPC_TBFREQ));
 
     snprintf(buf, sizeof(buf), "/cpus/%s", cpu->name);
     ofmem_register(find_dev("/memory"), find_dev(buf));
@@ -1440,6 +1450,10 @@ arch_of_init(void)
     }
 
     free(bootorder_file);
+    BOOT_DIAG("boot order source: %s\n",
+              host_boot_device ? "explicit host order" :
+              fallback_boot_device ? "firmware fallback" : "NVRAM");
+    BOOT_DIAG("console input=%s output=%s\n", stdin_path, stdout_path);
 
     /* Set up other properties */
 
@@ -1483,4 +1497,6 @@ arch_of_init(void)
     ofmem_claim_phys(load_base, 0x800000, 0);
     ofmem_claim_virt(load_base, 0x800000, 0);
     ofmem_map(load_base, load_base, 0x800000, 0);
+    BOOT_DIAG("load area base=%lx size=0x800000; initialization complete\n",
+              (unsigned long)load_base);
 }

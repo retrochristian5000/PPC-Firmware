@@ -15,6 +15,7 @@
  */
 
 #include "config.h"
+#include "libopenbios/bootdiag.h"
 #include "libopenbios/bindings.h"
 #include "libopenbios/elf_load.h"
 #include "arch/common/nvram.h"
@@ -83,6 +84,8 @@ boot( void )
 {
         uint16_t boot_device = fw_cfg_read_i16(FW_CFG_BOOT_DEVICE);
 
+        BOOT_DIAG("platform-boot: fw_cfg selector=0x%x\n",
+                  (unsigned int)boot_device);
 	fword("update-chosen");
 	if (boot_device == 'm') {
 	        check_preloaded_kernel();
@@ -90,5 +93,6 @@ boot( void )
 
 	if (is_apple()) {
 		update_nvram();
+                BOOT_DIAG("NVRAM update returned\n");
 	}
 }

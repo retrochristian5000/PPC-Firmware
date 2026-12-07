@@ -44,27 +44,26 @@ get_device( const char *path )
 }
 
 static char *
-get_partition( const char *path )
+get_partition(const char *path)
 {
-	static char buf[2];
+    static char buf[1024];
+    const char *start, *end;
+    size_t len;
 
-	buf[0] = '\0';
-	buf[1] = '\0';
-
-	while ( *path && *path != ':' )
-		path++;
-
-	if (!*path)
-		return buf;
-	path++;
-
-	if (path[0] == ',' || !strchr(path, ',')) /* if there is not a ',' or no partition id then return */
-		return buf;
-
-	/* Must be a partition id */
-	buf[0] = path[0];
-
-	return buf;
+    buf[0] = '\0';
+    start = strchr(path, ':');
+    if (!start)
+        return buf;
+    start++;
+    end = start;
+    while (*end >= '0' && *end <= '9')
+        end++;
+    len = end - start;
+    if (*end != ',' || len >= sizeof(buf))
+        return buf;
+    memcpy(buf, start, len);
+    buf[len] = '\0';
+    return buf;
 }
 
 static char *

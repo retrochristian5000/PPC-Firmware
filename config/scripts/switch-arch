@@ -17,6 +17,33 @@ if [ x"$1" = x -o "$1" = "-help" ]; then
   exit 0
 fi
 
+# Both profiles use the same big-endian 32-bit ABI. The strict profile
+# removes mixed-width startup and exception handling from that ABI.
+OPENBIOS_PPC_PROFILE=${OPENBIOS_PPC_PROFILE:-pan}
+case "$OPENBIOS_PPC_PROFILE" in
+    pan) ;;
+    ppc32-be)
+        if [ "$#" -ne 1 ] || [ "$1" != qemu-ppc ]; then
+            echo "ppc32-be requires the single qemu-ppc target" >&2
+            exit 1
+        fi
+        ;;
+    *)
+        echo "Invalid OPENBIOS_PPC_PROFILE: $OPENBIOS_PPC_PROFILE" >&2
+        exit 1
+        ;;
+esac
+
+emit_ppc_config()
+{
+    if [ "$OPENBIOS_PPC_PROFILE" = ppc32-be ]; then
+        sed 's/name="CONFIG_PPC_64BITSUPPORT" type="boolean" value="true"/name="CONFIG_PPC_64BITSUPPORT" type="boolean" value="false"/' "$1" || return
+        config_set_boolean CONFIG_PPC32_BE
+    else
+        cat "$1"
+    fi
+}
+
 is_bigendian()
 {
     cpu=$1
@@ -455,7 +482,11 @@ for ARCH in $arch_list; do
         #config_set_boolean CONFIG_UNIX_QT >> $ODIR/config.xml
         #config_set_boolean CONFIG_PLUGINS >> $ODIR/config.xml
     fi
-    cat $SRCDIR/config/examples/${ARCH}_config.xml >> $ODIR/config.xml
+    if [ "$ARCH" = ppc ]; then
+        emit_ppc_config "$SRCDIR/config/examples/ppc_config.xml" >> "$ODIR/config.xml" || exit 1
+    else
+        cat "$SRCDIR/config/examples/${ARCH}_config.xml" >> "$ODIR/config.xml" || exit 1
+    fi
 
     cd $ODIR
     echo "</config>" >> $ODIR/config.xml

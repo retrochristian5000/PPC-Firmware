@@ -51,6 +51,24 @@ if printf '%s\n' "$info" | grep -Eq -- '-arch arm64e|-O3'; then
     printf '%s\n' 'error: parent flags reached firmware compilation' >&2
     exit 1
 fi
+# Keep the profile test separate from the legacy object directory.
+mkdir "$work/strict"
+(
+    cd "$work/strict"
+    OPENBIOS_PPC_PROFILE=ppc32-be "$src/config/scripts/switch-arch" qemu-ppc
+    grep -q 'name="CONFIG_PPC_64BITSUPPORT" type="boolean" value="false"' obj-ppc/config.xml
+    grep -q 'name="CONFIG_PPC32_BE" type="boolean" value="true"' obj-ppc/config.xml
+    grep -q 'name="CONFIG_BIG_ENDIAN" type="boolean" value="true"' obj-ppc/config.xml
+    if OPENBIOS_PPC_PROFILE=ppc32-be "$src/config/scripts/switch-arch" qemu-ppc64; then
+        echo "strict profile accepted an incompatible target" >&2
+        exit 1
+    fi
+)
+grep -q 'name="CONFIG_PPC_64BITSUPPORT" type="boolean" value="true"' obj-ppc/config.xml
+if grep -q 'name="CONFIG_PPC32_BE"' obj-ppc/config.xml; then
+    echo "strict profile leaked into the pan build" >&2
+    exit 1
+fi
 rm "$work/bin/test-ppc-ld"
 if "$src/config/scripts/switch-arch" qemu-ppc; then
     printf '%s\n' 'error: configuration accepted a missing cross linker' >&2

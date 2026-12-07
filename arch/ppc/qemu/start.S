@@ -19,6 +19,15 @@
 #include "asm/processor.h"
 #include "boot-layout.h"
 
+#ifdef CONFIG_PPC32_BE
+#if defined(CONFIG_PPC_64BITSUPPORT) || defined(__powerpc64__) || !defined(CONFIG_BIG_ENDIAN)
+#error "ppc32-be requires the pure 32-bit big-endian firmware configuration"
+#endif
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ != __ORDER_BIG_ENDIAN__
+#error "ppc32-be requires big-endian target code"
+#endif
+#endif
+
 #if defined(CONFIG_PPC_64BITSUPPORT) && !defined(__powerpc64__) && !defined(__clang__)
 /* The ELF32 ROM also contains handlers for 64-bit PowerPC CPUs. */
 	.machine "ppc64bridge"
@@ -288,6 +297,9 @@ GLOBL(__vectors):
 
 VECTOR( 0x100, "SRE" ):
 GLOBL(__reset_vector):
+#ifdef CONFIG_PPC32_BE
+GLOBL(__openbios_ppc32_be):
+#endif
         b       _entry
 
 trap_error:
@@ -407,6 +419,11 @@ no_64bit:
 	mtmsr	r0
 
 real_entry:
+	isync
+#elif defined(CONFIG_PPC32_BE)
+	/* The dedicated PPC32 ROM never executes a 64-bit MSR operation. */
+	li	r0,0
+	mtmsr	r0
 	isync
 #endif
 

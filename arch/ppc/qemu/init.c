@@ -1149,6 +1149,11 @@ arch_of_init(void)
     printk("=============================================================\n");
     printk(PROGRAM_NAME " " OPENBIOS_VERSION_STR " [%s]\n",
            OPENBIOS_BUILD_DATE);
+#ifdef CONFIG_PPC32_BE
+    BOOT_DIAG("firmware profile: ppc32-be\n");
+#elif defined(CONFIG_PPC_64BITSUPPORT)
+    BOOT_DIAG("firmware profile: pan (PPC32 with 64-bit compatibility)\n");
+#endif
 
     fw_cfg_read(FW_CFG_SIGNATURE, buf, 4);
     buf[4] = '\0';

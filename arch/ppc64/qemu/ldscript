@@ -1,85 +1,93 @@
 OUTPUT_FORMAT(elf64-powerpc)
 OUTPUT_ARCH(powerpc:common64)
+ENTRY(_start)
 
-/* Initial load address
- */
+/* Keep the dictionary at its historical address, after the NVRAM hole. */
 BASE_ADDR = 0xfff00000;
-
-/* As NVRAM is at 0xfff04000, the .text needs to be after that
- * The value in arch/ppc/qemu/kernel.c must match this value!
- */
 TEXT_ADDR = 0xfff08000;
-
-/* Hard reset vector address
- */
 HRESET_ADDR = 0xfffffffc;
+CSTACK_SIZE = 32768;
 
-CSTACK_SIZE = 32768;	/* client stack size */
+/* Do not span NVRAM or combine the writable dictionary with executable text. */
+PHDRS
+{
+    vectors PT_LOAD FLAGS(5);
+    dictionary PT_LOAD FLAGS(6);
+    text PT_LOAD FLAGS(5);
+    rodata PT_LOAD FLAGS(4);
+    data PT_LOAD FLAGS(6);
+    reset PT_LOAD FLAGS(5);
+}
 
 SECTIONS
 {
     . = BASE_ADDR;
-
     _start = BASE_ADDR + 0x0100;
     .text.vectors ALIGN(4096): {
-        *(.text.vectors)
-    }
+        KEEP(*(.text.vectors))
+    } :vectors
+    ASSERT(__vectors == BASE_ADDR && __reset_vector == _start,
+           "OpenBIOS reset entry misplaced")
+    ASSERT(SIZEOF(.text.vectors) >= 0x104,
+           "OpenBIOS reset entry is missing")
+    ASSERT(ADDR(.text.vectors) + SIZEOF(.text.vectors) <= BASE_ADDR + 0x4000,
+           "OpenBIOS exception vectors overlap NVRAM")
 
     . = TEXT_ADDR;
-    /* Normal sections */
     .data.dict ALIGN(4096): {
         _dict_start = .;
-        *(.data.dict)
+        KEEP(*(.data.dict))
         _dict_end = .;
-    }
-
+    } :dictionary
+    ASSERT(_dict_start == TEXT_ADDR, "OpenBIOS dictionary moved")
     .text ALIGN(4096): {
         *(.text)
         *(.text.*)
-    }
-
+    } :text
     .rodata ALIGN(4096): {
         _rodata = .;
-	*(.rodata)
-	*(.rodata.*)
+        *(.rodata)
+        *(.rodata.*)
         *(.note.ELFBoot)
-    }
+        *(.sdata2)
+        *(.sdata2.*)
+    } :rodata
+    .eh_frame ALIGN(4): { *(.eh_frame) *(.eh_frame.*) } :rodata
+    .gcc_except_table ALIGN(4): { *(.gcc_except_table) *(.gcc_except_table.*) } :rodata
     .data ALIGN(4096): {
         _data = .;
         *(.data)
         *(.data.*)
+        *(.sdata)
+        *(.sdata.*)
         *(.toc1)
         *(.branch_lt)
-	_edata = .;
-    }
-    .opd : {
-        *(.opd)
-    }
+        _edata = .;
+    } :data
+    .opd : { *(.opd) } :data
     .got : {
         __toc_start = .;
         *(.got)
         *(.toc)
-    }
-
-    .bss ALIGN(4096): {
+    } :data
+    .bss ALIGN(4096) (NOLOAD): {
         _bss = .;
-	*(.sbss)
-	*(.sbss.*)
-	*(.bss)
-	*(.bss.*)
-	*(COMMON)
-	_ebss = .;
-    }
+        *(.sbss)
+        *(.sbss.*)
+        *(.bss)
+        *(.bss.*)
+        *(COMMON)
+        _ebss = .;
+    } :data
 
-    . = HRESET_ADDR;
-
-    .romentry : { *(.romentry) }
-
-    . = ALIGN(4096);
+    /* The detached hard reset word is not part of the normal payload. */
     _end = .;
-
-    /* We discard .note sections other than .note.ELFBoot,
-     * because some versions of GCC generates useless ones. */
-
+    ASSERT(_end <= HRESET_ADDR, "OpenBIOS payload overlaps hard reset vector")
+    . = HRESET_ADDR;
+    .romentry : { KEEP(*(.romentry)) } :reset
+    ASSERT(ADDR(.romentry) == HRESET_ADDR,
+           "OpenBIOS hard reset vector misplaced")
+    ASSERT(SIZEOF(.romentry) == 4,
+           "OpenBIOS hard reset vector must contain exactly one instruction")
     /DISCARD/ : { *(.comment*) *(.note.*) }
 }

@@ -156,8 +156,8 @@ build: all
 include rules.mak
 
 # The script is a real dependency, not an object passed to the linker.
-ifeq ($(ARCH),ppc)
-$(ODIR)/openbios-qemu.elf: $(SRCDIR)/arch/ppc/qemu/ldscript
+ifneq ($(filter ppc ppc64,$(ARCH)),)
+$(ODIR)/openbios-qemu.elf: $(SRCDIR)/arch/$(ARCH)/qemu/ldscript
 endif
 
 # Include automatically generated dependency files

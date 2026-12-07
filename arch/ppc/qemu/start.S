@@ -287,6 +287,7 @@ GLOBL(__vectors):
 	b	1b
 
 VECTOR( 0x100, "SRE" ):
+GLOBL(__reset_vector):
         b       _entry
 
 trap_error:

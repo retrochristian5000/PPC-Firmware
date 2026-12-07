@@ -169,12 +169,12 @@ bootinfo_init_program(void)
 
 	bootscript = malloc(size);
 	if (bootscript == NULL) {
-		BOOT_DIAG("bootinfo allocation failed: %d bytes\n", size);
+		BOOT_ERROR("CHRP bootinfo: cannot allocate %d bytes for boot script\n", size);
 		return;
 	}
 
 	if (!is_bootinfo(base)) {
-		BOOT_DIAG("invalid bootinfo memory image\n");
+		BOOT_ERROR("CHRP bootinfo: invalid image (text size=%d bytes)\n", size);
                 free(bootscript);
 		return;
 	}
@@ -267,5 +267,5 @@ bootinfo_init_program(void)
 		BOOT_DIAG("CHRP boot script returned\n");
 	}
 	else
-		BOOT_DIAG("unable to parse CHRP boot script\n");
+		BOOT_ERROR("CHRP bootinfo: no complete boot-script found (text size=%d bytes)\n", size);
 }

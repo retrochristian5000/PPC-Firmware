@@ -4,6 +4,7 @@
  */
 
 #include "config.h"
+#include "libopenbios/bootdiag.h"
 #include "kernel/kernel.h"
 #include "libc/diskio.h"
 #include "arch/common/elf_boot.h"
@@ -336,7 +337,7 @@ find_elf(Elf_ehdr *ehdr)
 
    for (offset = 0; offset < MAX_HEADERS * BS; offset += BS) {
         if ((size_t)read_io(fd, ehdr, sizeof ehdr) != sizeof ehdr) {
-            debug("Can't read ELF header\n");
+            BOOT_PROBE("Can't read ELF header\n");
             return 0;
         }
 
@@ -348,7 +349,7 @@ find_elf(Elf_ehdr *ehdr)
         seek_io(fd, offset);
     }
 
-    debug("Not a bootable ELF image\n");
+    BOOT_PROBE("Not a bootable ELF image\n");
     return 0;
 }
 

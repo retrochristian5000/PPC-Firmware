@@ -7,6 +7,7 @@
  */
 
 #include "config.h"
+#include "libopenbios/bootdiag.h"
 #include "kernel/kernel.h"
 #include "libopenbios/bindings.h"
 #include "libopenbios/initprogram.h"
@@ -39,13 +40,13 @@ int forth_load(ihandle_t dev)
     }
 
     if (read_io(fd, magic, 2) != 2) {
-	debug("Can't read magic header\n");
+	BOOT_PROBE("Can't read magic header\n");
 	retval = LOADER_NOT_SUPPORT;
 	goto out;
     }
 
     if (!is_forth(magic)) {
-	debug("No forth source image\n");
+	BOOT_PROBE("No forth source image\n");
 	retval = LOADER_NOT_SUPPORT;
 	goto out;
     }

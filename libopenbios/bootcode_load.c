@@ -4,6 +4,7 @@
  */
 
 #include "config.h"
+#include "libopenbios/bootdiag.h"
 #include "kernel/kernel.h"
 #include "libopenbios/bindings.h"
 #include "libopenbios/bootcode_load.h"
@@ -27,6 +28,7 @@ bootcode_load(ihandle_t dev)
 
     fd = open_ih(dev);
     if (fd == -1) {
+        BOOT_WARN("raw %%BOOT: cannot open ihandle=0x%lx\n", (unsigned long)dev);
         goto out;
     }
 
@@ -78,6 +80,7 @@ bootcode_load(ihandle_t dev)
 
     /* If we didn't read anything then exit */
     if (!count) {
+        BOOT_WARN("raw %%BOOT: no final data count (bytes-read=0x%lx)\n", offset);
         goto out;
     }
 
@@ -86,6 +89,9 @@ bootcode_load(ihandle_t dev)
         size = offset;
     }
     
+    BOOT_DIAG("raw %%BOOT: load=0x%lx entry=0x%lx bytes-read=0x%lx reported-size=0x%lx\n",
+              loadbase, entry, offset, size);
+
     /* Initialise load-state */
     PUSH(entry);
     feval("load-state >ls.entry !");

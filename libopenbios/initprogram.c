@@ -107,7 +107,8 @@ void init_program(void)
 	}
 #endif
 
-	BOOT_DIAG("no recognized payload at %lx\n", (unsigned long)addr);
+	BOOT_WARN("init-program: no recognized payload at 0x%lx\n",
+		  (unsigned long)addr);
 }
 
 void init_fcode_context(void)

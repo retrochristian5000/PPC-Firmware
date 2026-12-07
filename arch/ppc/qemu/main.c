@@ -72,6 +72,8 @@ static void check_preloaded_kernel(void)
         ctx->pc = kernel_image;
 
         start_elf();
+    } else {
+        BOOT_WARN("fw_cfg: preloaded kernel selected but kernel size is zero\n");
     }
 }
 

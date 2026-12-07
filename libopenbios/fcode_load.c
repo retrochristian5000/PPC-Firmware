@@ -3,6 +3,7 @@
  */
 
 #include "config.h"
+#include "libopenbios/bootdiag.h"
 #include "kernel/kernel.h"
 #include "libopenbios/bindings.h"
 #include "libopenbios/fcode_load.h"
@@ -44,7 +45,7 @@ fcode_load(ihandle_t dev)
         seek_io(fd, offset);
         if (read_io(fd, &fcode_header, sizeof(fcode_header))
             != sizeof(fcode_header)) {
-            debug("Can't read FCode header from ihandle " FMT_ucellx "\n", dev);
+            BOOT_PROBE("Can't read FCode header from ihandle " FMT_ucellx "\n", dev);
             retval = LOADER_NOT_SUPPORT;
             goto out;
         }
@@ -53,7 +54,7 @@ fcode_load(ihandle_t dev)
             goto found;
     }
 
-    debug("Not a bootable FCode image\n");
+    BOOT_PROBE("Not a bootable FCode image\n");
     retval = LOADER_NOT_SUPPORT;
     goto out;
 

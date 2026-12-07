@@ -678,6 +678,34 @@ static void copy_rom_shadow(char *ram, const char *rom,
     flush_icache_range(ram + OF_CODE_SIZE - 4, ram + OF_CODE_SIZE);
 }
 
+static void reset_7400_boot_mmu(void)
+{
+    unsigned int version = mfpvr() >> 16;
+    unsigned long ea;
+
+    /* 7400/7410 have four IBAT and four DBAT pairs. */
+    if (version != 0x000c && version != 0x800c)
+        return;
+
+    /* BAT and TLB contents are undefined at reset. Disable BAT hits
+     * before installing the hash mappings for the RAM shadow. */
+    asm volatile("sync" ::: "memory");
+    mtspr(S_IBAT0U, 0UL);
+    mtspr(S_IBAT1U, 0UL);
+    mtspr(S_IBAT2U, 0UL);
+    mtspr(S_IBAT3U, 0UL);
+    mtspr(S_DBAT0U, 0UL);
+    mtspr(S_DBAT1U, 0UL);
+    mtspr(S_DBAT2U, 0UL);
+    mtspr(S_DBAT3U, 0UL);
+    asm volatile("sync; isync" ::: "memory");
+
+    /* MPC7400/7410 implement indexed tlbie, not tlbia. */
+    for (ea = 0; ea < 64 * BOOT_PAGE_SIZE; ea += BOOT_PAGE_SIZE)
+        asm volatile("tlbie %0" :: "r" (ea) : "memory");
+    asm volatile("sync; tlbsync; sync; isync" ::: "memory");
+}
+
 void
 setup_mmu(unsigned long ramsize)
 {
@@ -688,6 +716,9 @@ setup_mmu(unsigned long ramsize)
     unsigned long hash_base;
     unsigned long hash_mask = ~((unsigned long)BOOT_HASH_ALIGN - 1);
     int i;
+
+    /* Reset boot translations while MSR[IR,DR] are still clear. */
+    reset_7400_boot_mmu();
 
     /* SDR1: Storage Description Register 1 */
 

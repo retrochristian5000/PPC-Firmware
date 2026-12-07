@@ -984,19 +984,22 @@ ob_ide_identify_drives(struct ide_channel *chan)
 }
 
 /*
- * software reset (ATA-4, section 8.3)
+ * Parallel ATA software reset (T13/1321D, section 9.2).
  */
 static void
 ob_ide_software_reset(struct ide_drive *drive)
 {
 	struct ide_channel *chan = drive->channel;
 
+	/*
+	 * Hold SRST for at least 5 us, then allow at least 2 ms after
+	 * release before accessing the task file or polling status.
+	 * Leave a margin for firmware timer rounding.
+	 */
 	ob_ide_pio_writeb(drive, IDEREG_CONTROL, IDECON_NIEN | IDECON_SRST);
-	ob_ide_400ns_delay(drive);
-	/* ATA software reset requires SRST asserted for at least 5 us. */
-	udelay(5);
+	udelay(10);
 	ob_ide_pio_writeb(drive, IDEREG_CONTROL, IDECON_NIEN);
-	ob_ide_400ns_delay(drive);
+	mdelay(3);
 
 	/*
 	 * if master is present, wait for BUSY clear

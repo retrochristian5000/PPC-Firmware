@@ -54,6 +54,8 @@ jobs:
       - name: Compile and validate bounded fw_cfg bootorder formatting
         run: python3 tests/test-ppc-bootorder-format.py
       - name: Verify IDE discovery excludes uninitialized ATA and ATAPI devices
+        if: ${{ !cancelled() }}
         run: python3 tests/test-ide-discovery.py
       - name: Verify per-root UniNorth relocatable BAR resolution
+        if: ${{ !cancelled() }}
         run: python3 tests/test-uninorth-map-in.py

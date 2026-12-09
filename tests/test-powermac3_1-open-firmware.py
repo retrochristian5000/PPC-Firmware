@@ -86,7 +86,8 @@ for name, value in (
     require(MACIO, value, name)
 for irq in ("0x18", "0x9", "0xa"):
     require(dav_block, irq, f"DAV interrupt {irq}")
-require(MACIO, "davbus_init_sawtooth(path);", "KeyLargo DAV construction")
+require(MACIO, "davbus_init_sawtooth();", "KeyLargo DAV construction")
+require(dav_block, "macio_screamer_init();", "DAV Screamer child construction")
 require(PCI, 'snprintf(buf, sizeof(buf), "%s/davbus", path);',
         "DAV interrupt-parent propagation")
 

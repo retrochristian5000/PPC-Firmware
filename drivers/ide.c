@@ -979,7 +979,11 @@ ob_ide_identify_drives(struct ide_channel *chan)
 		if (!drive->present)
 			continue;
 
-		ob_ide_identify_drive(drive);
+		/* A signature is provisional until IDENTIFY succeeds. */
+		if (ob_ide_identify_drive(drive)) {
+			drive->present = 0;
+			drive->type = ide_type_unknown;
+		}
 	}
 }
 
@@ -1046,8 +1050,11 @@ ob_ide_device_type_check(struct ide_drive *drive)
 {
 	unsigned char sc, sn, cl, ch, st;
 
-	if (ob_ide_select_drive(drive))
+	if (ob_ide_select_drive(drive)) {
+		drive->present = 0;
+		drive->type = ide_type_unknown;
 		return;
+	}
 
 	sc = ob_ide_pio_readb(drive, IDEREG_NSECTOR);
 	sn = ob_ide_pio_readb(drive, IDEREG_SECTOR);
@@ -1134,8 +1141,11 @@ ob_ide_probe(struct ide_channel *chan)
 		/*
 		 * select and reset device
 		 */
-		if (ob_ide_select_drive(drive))
+		if (ob_ide_select_drive(drive)) {
+			drive->present = 0;
+			drive->type = ide_type_unknown;
 			continue;
+		}
 
 		ob_ide_software_reset(drive);
 

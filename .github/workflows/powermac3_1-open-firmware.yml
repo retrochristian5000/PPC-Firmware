@@ -6,6 +6,9 @@ on:
     paths:
       - 'arch/ppc/qemu/init.c'
       - 'drivers/macio.c'
+      - 'drivers/ide.c'
+      - 'drivers/ide.h'
+      - 'tests/test-ide-discovery.py'
       - 'drivers/pci.c'
       - 'drivers/vga.fs'
       - 'forth/device/display.fs'
@@ -18,6 +21,9 @@ on:
     paths:
       - 'arch/ppc/qemu/init.c'
       - 'drivers/macio.c'
+      - 'drivers/ide.c'
+      - 'drivers/ide.h'
+      - 'tests/test-ide-discovery.py'
       - 'drivers/pci.c'
       - 'drivers/vga.fs'
       - 'forth/device/display.fs'
@@ -43,3 +49,5 @@ jobs:
         run: python3 tests/test-ppc-multiple-displays.py
       - name: Compile and validate bounded fw_cfg bootorder formatting
         run: python3 tests/test-ppc-bootorder-format.py
+      - name: Verify IDE discovery excludes uninitialized ATA and ATAPI devices
+        run: python3 tests/test-ide-discovery.py

@@ -61,6 +61,8 @@ const pci_arch_t *arch;
 
 #define OB_PCI_IO_BASE_PROP "openbios,pci-io-base"
 #define OB_PCI_MEM_BASE_PROP "openbios,pci-mem-base"
+#define OB_PCI_CFG_ADDR_PROP "openbios,pci-cfg-addr"
+#define OB_PCI_CFG_DATA_PROP "openbios,pci-cfg-data"
 
 static int encode_int32_cells(int num_cells, u32 *prop, ucell val)
 {
@@ -438,6 +440,38 @@ static void ob_pci_unmap(ucell virt, ucell size) {
 }
 
 /*
+ * A PCI bus number is local to its host bridge. After enumeration, arch
+ * points back to the primary root, so it cannot identify the domain of
+ * an arbitrary Open Firmware map-in request.
+ */
+static int pci_read_bar_for_node(phandle_t host, pci_addr dev, uint8_t reg,
+                                 uint32_t *bar)
+{
+#if defined(CONFIG_PPC)
+    if (host) {
+        const u32 *addr, *data;
+        int addr_len, data_len;
+
+        addr = (const u32 *)get_property(host, OB_PCI_CFG_ADDR_PROP, &addr_len);
+        data = (const u32 *)get_property(host, OB_PCI_CFG_DATA_PROP, &data_len);
+        if (!addr || !data || addr_len != (int)sizeof(*addr) ||
+            data_len != (int)sizeof(*data)) {
+            return -1;
+        }
+
+        *bar = pci_config_read32_at(__be32_to_cpu(*addr),
+                                    __be32_to_cpu(*data), dev, reg);
+        return 0;
+    }
+#else
+    (void)host;
+#endif
+
+    *bar = pci_config_read32(dev, reg);
+    return 0;
+}
+
+/*
  * Resolve an IEEE 1275 PCI map-in address tuple to a 32-bit PCI bus address.
  *
  * OpenBIOS configures BARs before device FCode runs, so a relocatable reg
@@ -446,7 +480,7 @@ static void ob_pci_unmap(ucell virt, ucell size) {
  * directly.  64-bit PCI mappings remain outside this driver's existing
  * 32-bit mapping model and fail cleanly rather than being truncated.
  */
-static int pci_resolve_map_address(ucell phys_lo, ucell phys_mid,
+static int pci_resolve_map_address(phandle_t host, ucell phys_lo, ucell phys_mid,
                                    ucell phys_hi, int *space_code,
                                    uint32_t *ba)
 {
@@ -472,7 +506,10 @@ static int pci_resolve_map_address(ucell phys_lo, ucell phys_mid,
 	}
 
 	dev = PCI_ADDR(PCI_BUS(phys_hi), PCI_DEV(phys_hi), PCI_FN(phys_hi));
-	bar = pci_config_read32(dev, reg);
+	if (pci_read_bar_for_node(host, dev, reg, &bar) < 0 ||
+	    bar == 0xffffffffU) {
+		return -1;
+	}
 
 	if (*space_code == IO_SPACE) {
 		if (!(bar & 0x01)) {
@@ -518,7 +555,7 @@ ob_pci_bus_map_in(int *idx)
 	phys_lo = POP();
 
 	host = ih_to_phandle(my_self());
-	if (pci_resolve_map_address(phys_lo, phys_mid, phys_hi,
+	if (pci_resolve_map_address(host, phys_lo, phys_mid, phys_hi,
 	                            &space_code, &ba) < 0) {
 		PUSH(0);
 		return;
@@ -695,6 +732,8 @@ static void pci_host_set_reg(phandle_t phandle, pci_config_t *config)
     /* Retain this host's translation context for later map-in calls. */
     set_int_property(dev, OB_PCI_IO_BASE_PROP, arch->io_base);
     set_int_property(dev, OB_PCI_MEM_BASE_PROP, arch->host_pci_base);
+    set_int_property(dev, OB_PCI_CFG_ADDR_PROP, arch->cfg_addr);
+    set_int_property(dev, OB_PCI_CFG_DATA_PROP, arch->cfg_data);
 #endif
 
     ob_pci_reload_device_path(dev, config);

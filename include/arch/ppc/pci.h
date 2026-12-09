@@ -37,12 +37,17 @@ static inline uint16_t pci_config_read16(pci_addr dev, uint8_t reg)
 	return res;
 }
 
+static inline uint32_t pci_config_read32_at(unsigned long cfg_addr,
+                                           unsigned long cfg_data,
+                                           pci_addr dev, uint8_t reg)
+{
+	out_le32((unsigned *)cfg_addr, dev | reg);
+	return in_le32((unsigned *)cfg_data);
+}
+
 static inline uint32_t pci_config_read32(pci_addr dev, uint8_t reg)
 {
-	uint32_t res;
-	out_le32((unsigned *)arch->cfg_addr, dev | reg);
-	res = in_le32((unsigned *)(arch->cfg_data));
-	return res;
+	return pci_config_read32_at(arch->cfg_addr, arch->cfg_data, dev, reg);
 }
 
 static inline void pci_config_write8(pci_addr dev, uint8_t reg, uint8_t val)

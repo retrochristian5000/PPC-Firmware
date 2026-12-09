@@ -10,6 +10,8 @@ on:
       - 'drivers/ide.h'
       - 'tests/test-ide-discovery.py'
       - 'drivers/pci.c'
+      - 'include/arch/ppc/pci.h'
+      - 'tests/test-uninorth-map-in.py'
       - 'drivers/vga.fs'
       - 'forth/device/display.fs'
       - 'tests/test-ppc-multiple-displays.py'
@@ -25,6 +27,8 @@ on:
       - 'drivers/ide.h'
       - 'tests/test-ide-discovery.py'
       - 'drivers/pci.c'
+      - 'include/arch/ppc/pci.h'
+      - 'tests/test-uninorth-map-in.py'
       - 'drivers/vga.fs'
       - 'forth/device/display.fs'
       - 'tests/test-ppc-multiple-displays.py'
@@ -51,3 +55,5 @@ jobs:
         run: python3 tests/test-ppc-bootorder-format.py
       - name: Verify IDE discovery excludes uninitialized ATA and ATAPI devices
         run: python3 tests/test-ide-discovery.py
+      - name: Verify per-root UniNorth relocatable BAR resolution
+        run: python3 tests/test-uninorth-map-in.py

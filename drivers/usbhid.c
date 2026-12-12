@@ -38,6 +38,7 @@
 #include "libc/vsprintf.h"
 #include "drivers/usb.h"
 #include "usb.h"
+#include "timer.h"
 
 DECLARE_UNNAMED_NODE(usb_kbd, 0, sizeof(int));
 
@@ -79,6 +80,45 @@ typedef union {
 
 #define HID_KEYBOARD_ERROR_ROLLOVER 0x01
 
+static unsigned startup_keyboards;
+static int startup_sampling;
+static enum usb_startup_action startup_action;
+
+/* USB boot reports retain Command/Option even when text translation does not. */
+static enum usb_startup_action
+usb_hid_startup_action(const usb_hid_keyboard_event_t *event)
+{
+    unsigned seen = 0;
+    unsigned i;
+
+    for (i = 0; i < 6; ++i) {
+        switch (event->keys[i]) {
+        case 0:
+            break;
+        case 0x06: /* C */
+            seen |= 1;
+            break;
+        case 0x12: /* O */
+            seen |= 2;
+            break;
+        case 0x09: /* F */
+            seen |= 4;
+            break;
+        default: /* Includes rollover/error usages. */
+            return USB_STARTUP_NONE;
+        }
+    }
+
+    if (seen == 6 && (event->modifiers & 0x88) &&
+        (event->modifiers & 0x44) && !(event->modifiers & 0x33)) {
+        return USB_STARTUP_OF;
+    }
+    if (seen == 1 && !event->modifiers) {
+        return USB_STARTUP_CD;
+    }
+    return USB_STARTUP_NONE;
+}
+
 static int
 usb_hid_keyboard_rollover(const usb_hid_keyboard_event_t *event)
 {
@@ -114,6 +154,7 @@ usb_hid_destroy (usbdev_t *dev)
 			dev->controller->destroy_intr_queue(
 					HID_INST(dev)->endpoint, HID_INST(dev)->queue);
 			HID_INST(dev)->queue = NULL;
+			--startup_keyboards;
 		}
 		HID_INST(dev)->endpoint = NULL;
 		free(HID_INST(dev)->descriptor);
@@ -133,6 +174,32 @@ usb_hid_destroy (usbdev_t *dev)
 static int keycount;
 #define KEYBOARD_BUFFER_SIZE 16
 static short keybuffer[KEYBOARD_BUFFER_SIZE];
+
+/* Bounded startup-only sampling; no delay without an initialized keyboard. */
+enum usb_startup_action ob_usb_startup_keys(void)
+{
+    unsigned i;
+
+    startup_action = USB_STARTUP_NONE;
+    if (!startup_keyboards) {
+        return startup_action;
+    }
+
+    startup_sampling = 1;
+    for (i = 0; i < 50; ++i) {
+        usb_poll();
+        if (startup_action == USB_STARTUP_OF) {
+            break;
+        }
+        mdelay(10);
+    }
+    startup_sampling = 0;
+    if (startup_action != USB_STARTUP_NONE) {
+        /* Do not feed shortcut characters to the Open Firmware prompt. */
+        keycount = 0;
+    }
+    return startup_action;
+}
 
 static const char *const countries[36][2] = {
 	{ "unknown", "us" },
@@ -429,6 +496,17 @@ usb_hid_poll (usbdev_t *dev)
 					sizeof(HID_INST(dev)->previous));
 			continue;
 		}
+		if (startup_sampling) {
+			enum usb_startup_action action = usb_hid_startup_action(&current);
+
+			if (action > startup_action)
+				startup_action = action;
+			if (action != USB_STARTUP_NONE) {
+				HID_INST(dev)->previous = current;
+				HID_INST(dev)->lastkeypress = 0;
+				continue;
+			}
+		}
 		usb_hid_process_keyboard_event(HID_INST(dev), &current);
 		HID_INST(dev)->previous = current;
 	}
@@ -594,6 +672,7 @@ usb_hid_init (usbdev_t *dev)
 				return;
 			}
 			// only add here, because we only support boot-keyboard HID devices
+			++startup_keyboards;
 			dev->poll = usb_hid_poll;
 			usb_debug ("  configuration done.\n");
 			break;

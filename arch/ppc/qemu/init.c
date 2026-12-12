@@ -28,6 +28,7 @@
 #include "drivers/pci.h"
 #include "arch/common/nvram.h"
 #include "drivers/drivers.h"
+#include "drivers/usb.h"
 #include "qemu/qemu.h"
 #include "libopenbios/ofmem.h"
 #include "openbios-version.h"
@@ -162,11 +163,18 @@ struct cpudef {
 /* Neither host-selected path should replace the saved /options property. */
 static char *host_boot_device;
 static char *fallback_boot_device;
+static int startup_cd;
 
 static void
 ppc_host_boot_device(void)
 {
     char *boot_device;
+
+    if (startup_cd) {
+        startup_cd = 0;
+        push_str("cd:,\\\\:tbxi cd:,\\ppc\\bootinfo.txt cd:,%BOOT ");
+        return;
+    }
 
     if (host_boot_device) {
         push_str(host_boot_device);
@@ -177,13 +185,28 @@ ppc_host_boot_device(void)
     fword("boot-device");
     fword("2dup");
     boot_device = pop_fstr_copy();
-    if (!ppc_has_guest_startup_disk(boot_device)) {
+    if (fallback_boot_device && !ppc_has_guest_startup_disk(boot_device)) {
         POP();
         POP();
         push_str(fallback_boot_device);
     }
     free(boot_device);
 }
+
+#ifdef CONFIG_USB_HID
+static void ppc_startup_keys(void)
+{
+    enum usb_startup_action action = ob_usb_startup_keys();
+
+    startup_cd = action == USB_STARTUP_CD;
+    if (startup_cd) {
+        printk("Startup key: C (CD-ROM)\n");
+    } else if (action == USB_STARTUP_OF) {
+        printk("Startup keys: Command-Option-O-F\n");
+    }
+    PUSH(action);
+}
+#endif
 
 static uint16_t machine_id = 0;
 
@@ -1502,9 +1525,14 @@ arch_of_init(void)
     /* Preserve the historical internal name for existing firmware scripts. */
     bind_func("(adler32)", adler32);
     
-    if (host_boot_device || fallback_boot_device) {
+    if (host_boot_device || fallback_boot_device || is_powermac3_1()) {
         bind_func("host-boot-device", ppc_host_boot_device);
     }
+#ifdef CONFIG_USB_HID
+    if (is_powermac3_1()) {
+        bind_func("platform-startup-keys", ppc_startup_keys);
+    }
+#endif
     bind_func("platform-boot", boot);
     bind_func("(arch-go)", arch_go);
 

@@ -53,7 +53,13 @@ variable DIAG-list
   DIAG-list begin list-get while @ execute repeat
 
   auto-boot? if
-    boot-command evaluate
+    \ Optional platform hook: 0 = normal, 1 = one-shot boot, 2 = prompt.
+    s" platform-startup-keys" $find if execute else 0 then
+    dup 2 = if
+      drop
+    else
+      1 = if s" boot" evaluate else boot-command evaluate then
+    then
   then
 
   outer-interpreter

@@ -5,6 +5,10 @@ on:
     branches: [ master ]
     paths:
       - 'arch/ppc/qemu/init.c'
+      - 'drivers/usbhid.c'
+      - 'include/drivers/usb.h'
+      - 'forth/system/main.fs'
+      - 'tests/test-ppc-startup-keys.py'
       - 'drivers/macio.c'
       - 'libopenbios/bootinfo_load.c'
       - 'tests/test-ppc-bootinfo-script.py'
@@ -25,6 +29,10 @@ on:
   pull_request:
     paths:
       - 'arch/ppc/qemu/init.c'
+      - 'drivers/usbhid.c'
+      - 'include/drivers/usb.h'
+      - 'forth/system/main.fs'
+      - 'tests/test-ppc-startup-keys.py'
       - 'drivers/macio.c'
       - 'libopenbios/bootinfo_load.c'
       - 'tests/test-ppc-bootinfo-script.py'
@@ -70,3 +78,5 @@ jobs:
         run: |
           python3 tests/test-ppc-bootinfo-partition.py
           python3 tests/test-ppc-bootinfo-script.py
+      - name: Verify raw USB startup key chords
+        run: python3 tests/test-ppc-startup-keys.py

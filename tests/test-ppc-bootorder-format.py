@@ -56,6 +56,15 @@ int main(void)
     failures += verify("two fallback devices", "hd\ncd\n", 6,
                        "hd:,\\\\:tbxi hd:,\\ppc\\bootinfo.txt hd:,%BOOT "
                        "cd:,\\\\:tbxi cd:,\\ppc\\bootinfo.txt cd:,%BOOT ");
+    static const char net_order[] =
+        "/pci@f4000000/ethernet@f/ethernet-phy@0\nhd\n";
+    failures += verify("GMAC bootindex preserves disk fallback", net_order,
+                       sizeof(net_order),
+                       "hd:,\\\\:tbxi hd:,\\ppc\\bootinfo.txt hd:,%BOOT ");
+    failures += verify("network aliases are not disk paths",
+                       "net\nenet\n", 9, NULL);
+    failures += verify("similar disk path is not filtered", "netdisk", 7,
+                       "netdisk:,\\\\:tbxi netdisk:,\\ppc\\bootinfo.txt netdisk:,%BOOT ");
     failures += verify("CRLF", "hd\r\n", 4,
                        "hd:,\\\\:tbxi hd:,\\ppc\\bootinfo.txt hd:,%BOOT ");
     failures += verify("first NUL terminates", with_nul, sizeof(with_nul),

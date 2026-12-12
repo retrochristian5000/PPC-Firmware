@@ -937,7 +937,8 @@ int rtl8139_config_cb(const pci_config_t *config)
 int sungem_config_cb (const pci_config_t *config)
 {
 	phandle_t ph = get_cur_dev();
-	uint32_t val, *mmio;
+	uint32_t val;
+	volatile uint32_t *mmio;
 	uint8_t mac[6];
 	ucell virt;
 
@@ -945,9 +946,17 @@ int sungem_config_cb (const pci_config_t *config)
 #define MAC_ADDR1	(0x6084UL/4)	/* MAC Address 1 Register	*/
 #define MAC_ADDR2	(0x6088UL/4)	/* MAC Address 2 Register	*/
 
-	/* Map PCI memory BAR 0 to access the sungem registers */
+	eth_config_cb(config);
+
+	/* Do not read a missing BAR or dereference a failed mapping. */
+	if (!config->assigned[0] || config->sizes[0] < 0x8000) {
+		return -1;
+	}
 	virt = ob_pci_map(config->assigned[0], 0x8000);
-	mmio = (void *)(uintptr_t)virt;
+	if (!virt) {
+		return -1;
+	}
+	mmio = (volatile uint32_t *)(uintptr_t)virt;
 	
 	val = __le32_to_cpu(*(mmio + MAC_ADDR0));
 	mac[5] = val & 0xff;
@@ -961,6 +970,17 @@ int sungem_config_cb (const pci_config_t *config)
 	set_property(ph, "local-mac-address", (char *)mac, 6);
 	
 	ob_pci_unmap(virt, 0x8000);
+#ifdef CONFIG_PPC
+	if (is_apple()) {
+		phandle_t aliases = find_dev("/aliases");
+
+		/* Expose the discovered Ethernet node, not a fabricated PHY path. */
+		if (aliases && !get_property(aliases, "enet", NULL)) {
+			set_property(aliases, "enet", config->path,
+			             strlen(config->path) + 1);
+		}
+	}
+#endif
 	return 0;
 }
 

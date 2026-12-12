@@ -89,6 +89,18 @@ ppc_format_bootorder(const char *data, uint32_t size)
                 len--;
             }
 
+            /*
+             * Network entries cannot be expanded into disk boot files.
+             * GMAC has no packet/load methods yet; retain local fallbacks.
+             */
+            if ((len == 3 && !memcmp(data + start, "net", 3)) ||
+                (len == 4 && !memcmp(data + start, "enet", 4)) ||
+                (len >= sizeof("/ethernet-phy@0") - 1 &&
+                 !memcmp(data + start + len - (sizeof("/ethernet-phy@0") - 1),
+                         "/ethernet-phy@0", sizeof("/ethernet-phy@0") - 1))) {
+                len = 0;
+            }
+
             if (len) {
                 if (pass == 0) {
                     required += 3 * len + suffix_bytes;

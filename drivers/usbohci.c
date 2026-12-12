@@ -178,6 +178,7 @@ hci_t *
 ohci_init (void *bar)
 {
 	int i;
+	u32 frame_interval;
 	hci_t *controller = new_controller ();
 	ed_t *periodic_ed = NULL;
 
@@ -273,8 +274,11 @@ ohci_init (void *bar)
 	OHCI_INST (controller)->opreg->HcInterruptEnable = __cpu_to_le32(MasterInterruptEnable);
 	OHCI_INST (controller)->opreg->HcInterruptDisable = __cpu_to_le32(~MasterInterruptEnable);
 	OHCI_INST (controller)->opreg->HcInterruptStatus = __cpu_to_le32(~0);
+	/* Reserve 90 percent of the frame for periodic transfers. */
+	frame_interval = READ_OPREG(OHCI_INST(controller), HcFmInterval) &
+		FrameIntervalMask;
 	OHCI_INST (controller)->opreg->HcPeriodicStart =
-		__cpu_to_le32((READ_OPREG(OHCI_INST(controller), HcFmInterval) & FrameIntervalMask) / 10 * 9);
+		__cpu_to_le32((frame_interval * 9) / 10);
 	OHCI_INST (controller)->opreg->HcControl = __cpu_to_le32((READ_OPREG(OHCI_INST(controller), HcControl)
 								& ~HostControllerFunctionalStateMask) | USBOperational);
 

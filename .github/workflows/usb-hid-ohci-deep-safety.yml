@@ -130,3 +130,19 @@ jobs:
               raise SystemExit(1)
 
           print('Deep HID/OHCI safety invariants satisfied')
+      - name: Exercise production periodic-start arithmetic
+        shell: python
+        run: |
+          import pathlib, re, subprocess, tempfile
+          source = pathlib.Path("drivers/usbohci.c").read_text()
+          expr = re.search(r'HcPeriodicStart\s*=\s*__cpu_to_le32\(([^;]+)\);', source).group(1)
+          with tempfile.TemporaryDirectory() as tmp:
+              src = pathlib.Path(tmp) / "test.c"
+              exe = pathlib.Path(tmp) / "test"
+              src.write_text("#include <assert.h>\n#include <stdint.h>\n"
+                             "int main(void) {\n"
+                             "for (uint32_t frame_interval = 0; frame_interval <= 0x3fff; ++frame_interval) {\n"
+                             "assert((" + expr + ") == (frame_interval * 9u) / 10u);\n"
+                             "} return 0; }\n")
+              subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", str(src), "-o", str(exe)], check=True)
+              subprocess.run([str(exe)], check=True)

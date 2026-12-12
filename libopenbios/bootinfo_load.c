@@ -237,7 +237,8 @@ void
 bootinfo_init_program(void)
 {
     char *base, *tmp, *bootscript;
-    char *device, *partition, *filename, *directory;
+    const char *device, *partition, *filename, *directory;
+    char *path_directory;
     char bootpath[1024];
     int proplen = 0;
     phandle_t chosen;
@@ -257,7 +258,8 @@ bootinfo_init_program(void)
 
     device = get_device(bootpath);
     partition = get_partition(bootpath);
-    filename = get_filename(bootpath, &directory);
+    filename = get_filename(bootpath, &path_directory);
+    directory = path_directory;
     if (!filename)
         filename = "";
     if (!directory)

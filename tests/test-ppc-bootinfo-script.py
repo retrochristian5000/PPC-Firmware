@@ -134,6 +134,6 @@ with tempfile.TemporaryDirectory(prefix="openbios-chrp-") as directory:
     src.write_text(harness)
     subprocess.run(shlex.split(os.environ.get("CC", "cc")) +
                    ["-std=c99", "-D_POSIX_C_SOURCE=200809L", "-Wall",
-                    "-Wextra", "-Werror", str(src), "-o", str(exe)], check=True)
+                    "-Wextra", "-Wwrite-strings", "-Werror", str(src), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
 print("CHRP boot script expansion and validation passed")

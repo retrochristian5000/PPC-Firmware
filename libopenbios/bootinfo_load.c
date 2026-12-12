@@ -34,10 +34,10 @@
 static char *
 get_device( const char *path )
 {
-	int i;
+	size_t i;
 	static char buf[1024];
 
-	for (i = 0; i < sizeof(buf) && path[i] && path[i] != ':'; i++)
+	for (i = 0; i < sizeof(buf) - 1 && path[i] && path[i] != ':'; i++)
 		buf[i] = path[i];
 	buf[i] = 0;
 
@@ -128,144 +128,185 @@ bootinfo_load(struct sys_info *info, const char *filename)
   http://playground.sun.com/1275/bindings/chrp/chrp1_7a.ps
 */
 
+/* Count first, then copy into an exactly sized script buffer. */
+static int
+append_script(char *out, size_t capacity, size_t *used,
+              const char *text, size_t len)
+{
+    if (*used == (size_t)-1 || len > (size_t)-1 - *used - 1)
+        return -1;
+    if (out) {
+        if (*used >= capacity || len >= capacity - *used)
+            return -1;
+        memcpy(out + *used, text, len);
+    }
+    *used += len;
+    return 0;
+}
+
+static int
+parse_bootscript(const char *base, size_t size, const char *bootpath,
+                 const char *device, const char *partition,
+                 const char *directory, const char *filename,
+                 char *out, size_t capacity, size_t *used)
+{
+    char tagbuf[128];
+    size_t current, taglen = 0;
+    int tag = 0, entity = 0, chrp = 0, script = 0;
+
+    *used = 0;
+    for (current = 0; current < size; current++) {
+        char c = base[current];
+
+        if (tag || entity) {
+            if ((tag && c == '>') || (entity && c == ';')) {
+                const char *value = NULL;
+
+                tagbuf[taglen] = '\0';
+                if (tag) {
+                    tag = 0;
+                    if (!strncasecmp(tagbuf, "chrp-boot", 9) &&
+                        (!tagbuf[9] || isspace(tagbuf[9]))) {
+                        chrp = 1;
+                    } else if (chrp &&
+                               !strncasecmp(tagbuf, "boot-script", 11) &&
+                               (!tagbuf[11] || isspace(tagbuf[11]))) {
+                        if (script)
+                            return -1;
+                        script = 1;
+                    } else if (script &&
+                               !strcasecmp(tagbuf, "/boot-script")) {
+                        if (out)
+                            out[*used] = '\0';
+                        return 0;
+                    } else if (script || !strcasecmp(tagbuf, "/chrp-boot")) {
+                        return -1;
+                    }
+                    continue;
+                }
+
+                entity = 0;
+                if (!strcasecmp(tagbuf, "lt"))
+                    value = "<";
+                else if (!strcasecmp(tagbuf, "gt"))
+                    value = ">";
+                else if (!strcasecmp(tagbuf, "device"))
+                    value = device;
+                else if (!strcasecmp(tagbuf, "partition"))
+                    value = partition;
+                else if (!strcasecmp(tagbuf, "directory"))
+                    value = directory;
+                else if (!strcasecmp(tagbuf, "filename"))
+                    value = filename;
+                else if (!strcasecmp(tagbuf, "full-path"))
+                    value = bootpath;
+
+                if (value) {
+                    if (append_script(out, capacity, used, value,
+                                      strlen(value)))
+                        return -1;
+                } else {
+                    /* Preserve unknown entities verbatim. */
+                    if (append_script(out, capacity, used, "&", 1) ||
+                        append_script(out, capacity, used, tagbuf, taglen) ||
+                        append_script(out, capacity, used, ";", 1))
+                        return -1;
+                }
+            } else {
+                if (c == '<' || (entity && c == '&') ||
+                    taglen >= sizeof(tagbuf) - 1)
+                    return -1;
+                tagbuf[taglen++] = c;
+            }
+        } else if (c == '<') {
+            tag = 1;
+            taglen = 0;
+        } else if (script && c == '&') {
+            entity = 1;
+            taglen = 0;
+        } else if (script) {
+            if (append_script(out, capacity, used, &c, 1))
+                return -1;
+        }
+    }
+
+    return -1;
+}
+
 void
 bootinfo_init_program(void)
 {
-	char *base;
-	int proplen;
-	phandle_t chosen;
-	int tag, taglen, script, scriptlen, scriptvalid, entity, chrp;
-	char tagbuf[128], c;
-	char *device, *filename, *directory, *partition;
-	int current, size;
-	char *bootscript;
-        char *tmp;
-	char bootpath[1024];
+    char *base, *tmp, *bootscript;
+    char *device, *partition, *filename, *directory;
+    char bootpath[1024];
+    int proplen = 0;
+    phandle_t chosen;
+    cell loadsize;
+    size_t size, scriptlen, capacity;
 
-	/* Parse the boot script */
+    chosen = find_dev("/chosen");
+    tmp = chosen ? get_property(chosen, "bootpath", &proplen) : NULL;
+    if (!tmp || proplen <= 0 || (size_t)proplen > sizeof(bootpath) ||
+        ((size_t)proplen == sizeof(bootpath) && tmp[proplen - 1])) {
+        BOOT_ERROR("CHRP bootinfo: missing or oversized bootpath\n");
+        return;
+    }
+    memcpy(bootpath, tmp, proplen);
+    bootpath[(size_t)proplen < sizeof(bootpath) ?
+             (size_t)proplen : sizeof(bootpath) - 1] = '\0';
 
-	chosen = find_dev("/chosen");
-	tmp = get_property(chosen, "bootpath", &proplen);
-	memcpy(bootpath, tmp, proplen);
-	bootpath[proplen] = 0;
+    device = get_device(bootpath);
+    partition = get_partition(bootpath);
+    filename = get_filename(bootpath, &directory);
+    if (!filename)
+        filename = "";
+    if (!directory)
+        directory = "";
 
-	DPRINTF("bootpath %s\n", bootpath);
+    feval("load-base");
+    base = (char *)cell2pointer(POP());
+    feval("load-size");
+    loadsize = POP();
 
-	device = get_device(bootpath);
-	partition = get_partition(bootpath);
-	filename = get_filename(bootpath, &directory);
+    if (!base || loadsize <= 0) {
+        BOOT_ERROR("CHRP bootinfo: empty image\n");
+        return;
+    }
 
-	feval("load-base");
-	base = (char*)cell2pointer(POP());
+    /* Mac OS 9 appends a binary payload after the NUL-terminated text. */
+    size = strnlen(base, (size_t)loadsize);
+    if (size < 10 || !is_bootinfo(base)) {
+        BOOT_ERROR("CHRP bootinfo: invalid image (text size=%lu bytes)\n",
+                   (unsigned long)size);
+        return;
+    }
 
-	feval("load-size");
-	size = POP();
+    if (parse_bootscript(base, size, bootpath, device, partition, directory,
+                         filename, NULL, 0, &scriptlen)) {
+        BOOT_ERROR("CHRP bootinfo: no complete boot-script found (text size=%lu bytes)\n",
+                   (unsigned long)size);
+        return;
+    }
 
-	/* Some bootinfo scripts contain a binary payload after the
-	   NULL-terminated Forth string such as OS 9. Restrict our
-	   size to just the Forth section, otherwise we end up trying
-	   to allocate memory for the entire binary which might fail. */
-	size = strnlen(base, size);
+    capacity = scriptlen + 1;
+    bootscript = malloc(capacity);
+    if (!bootscript) {
+        BOOT_ERROR("CHRP bootinfo: cannot allocate %lu bytes for boot script\n",
+                   (unsigned long)capacity);
+        return;
+    }
 
-	bootscript = malloc(size);
-	if (bootscript == NULL) {
-		BOOT_ERROR("CHRP bootinfo: cannot allocate %d bytes for boot script\n", size);
-		return;
-	}
+    if (parse_bootscript(base, size, bootpath, device, partition, directory,
+                         filename, bootscript, capacity, &scriptlen)) {
+        BOOT_ERROR("CHRP bootinfo: invalid expanded boot script\n");
+        free(bootscript);
+        return;
+    }
 
-	if (!is_bootinfo(base)) {
-		BOOT_ERROR("CHRP bootinfo: invalid image (text size=%d bytes)\n", size);
-                free(bootscript);
-		return;
-	}
-
-	chrp = 0;
-	tag = 0;
-	taglen = 0;
-	script = 0;
-	scriptvalid = 0;
-	scriptlen = 0;
-	entity = 0;
-	current = 0;
-	while (current < size) {
-
-		c = base[current++];
-
-		if (c == '<') {
-			script = 0;
-			tag = 1;
-			taglen = 0;
-		} else if (c == '>') {
-			tag = 0;
-			tagbuf[taglen] = '\0';
-			if (strncasecmp(tagbuf, "chrp-boot", 9) == 0) {
-				chrp = 1;
-			} else if (chrp == 1) {
-				if (strncasecmp(tagbuf, "boot-script", 11) == 0) {
-					script = 1;
-					scriptlen = 0;
-				} else if (strncasecmp(tagbuf, "/boot-script", 12) == 0) {
-
-					script = 0;
-					bootscript[scriptlen] = '\0';
-
-					DPRINTF("got bootscript %s\n",
-						bootscript);
-
-					scriptvalid = -1;
-
-					break;
-				} else if (strncasecmp(tagbuf, "/chrp-boot", 10) == 0)
-					break;
-			}
-		} else if (tag && taglen < sizeof(tagbuf)) {
-			tagbuf[taglen++] = c;
-		} else if (script && c == '&') {
-			entity = 1;
-			taglen = 0;
-		} else if (entity && c ==';') {
-			entity = 0;
-			tagbuf[taglen] = '\0';
-			if (strncasecmp(tagbuf, "lt", 2) == 0) {
-				bootscript[scriptlen++] = '<';
-			} else if (strncasecmp(tagbuf, "gt", 2) == 0) {
-				bootscript[scriptlen++] = '>';
-			} else if (strncasecmp(tagbuf, "device", 6) == 0) {
-				strcpy(bootscript + scriptlen, device);
-				scriptlen += strlen(device);
-			} else if (strncasecmp(tagbuf, "partition", 9) == 0) {
-				strcpy(bootscript + scriptlen, partition);
-				scriptlen += strlen(partition);
-			} else if (strncasecmp(tagbuf, "directory", 9) == 0) {
-				strcpy(bootscript + scriptlen, directory);
-				scriptlen += strlen(directory);
-			} else if (strncasecmp(tagbuf, "filename", 8) == 0) {
-				strcpy(bootscript + scriptlen, filename);
-				scriptlen += strlen(filename);
-			} else if (strncasecmp(tagbuf, "full-path", 9) == 0) {
-				strcpy(bootscript + scriptlen, bootpath);
-				scriptlen += strlen(bootpath);
-			} else { /* unknown, keep it */
-				bootscript[scriptlen] = '&';
-				strcpy(bootscript + scriptlen + 1, tagbuf);
-				scriptlen += taglen + 1;
-				bootscript[scriptlen] = ';';
-				scriptlen++;
-			}
-		} else if (entity && taglen < sizeof(tagbuf)) {
-			tagbuf[taglen++] = c;
-		} else if (script && scriptlen < size) {
-			bootscript[scriptlen++] = c;
-		}
-	}
-
-	/* If the payload is bootinfo then we execute it immediately */
-	if (scriptvalid) {
-		DPRINTF("bootscript: %s\n", bootscript);
-		BOOT_DIAG("evaluating CHRP boot script (%d bytes)\n", scriptlen);
-		feval(bootscript);
-		BOOT_DIAG("CHRP boot script returned\n");
-	}
-	else
-		BOOT_ERROR("CHRP bootinfo: no complete boot-script found (text size=%d bytes)\n", size);
+    DPRINTF("bootscript: %s\n", bootscript);
+    BOOT_DIAG("evaluating CHRP boot script (%lu bytes)\n",
+              (unsigned long)scriptlen);
+    feval(bootscript);
+    BOOT_DIAG("CHRP boot script returned\n");
+    free(bootscript);
 }

@@ -6,6 +6,9 @@ on:
     paths:
       - 'arch/ppc/qemu/init.c'
       - 'drivers/macio.c'
+      - 'libopenbios/bootinfo_load.c'
+      - 'tests/test-ppc-bootinfo-script.py'
+      - 'tests/test-ppc-bootinfo-partition.py'
       - 'drivers/ide.c'
       - 'drivers/ide.h'
       - 'tests/test-ide-discovery.py'
@@ -23,6 +26,9 @@ on:
     paths:
       - 'arch/ppc/qemu/init.c'
       - 'drivers/macio.c'
+      - 'libopenbios/bootinfo_load.c'
+      - 'tests/test-ppc-bootinfo-script.py'
+      - 'tests/test-ppc-bootinfo-partition.py'
       - 'drivers/ide.c'
       - 'drivers/ide.h'
       - 'tests/test-ide-discovery.py'
@@ -59,3 +65,8 @@ jobs:
       - name: Verify per-root UniNorth relocatable BAR resolution
         if: ${{ !cancelled() }}
         run: python3 tests/test-uninorth-map-in.py
+      - name: Verify CHRP boot script expansion and bootpath bounds
+        if: ${{ !cancelled() }}
+        run: |
+          python3 tests/test-ppc-bootinfo-partition.py
+          python3 tests/test-ppc-bootinfo-script.py

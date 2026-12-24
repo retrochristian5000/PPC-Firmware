@@ -14,6 +14,7 @@ on:
       - 'tests/test-ppc-bootinfo-script.py'
       - 'tests/test-ppc-bootinfo-partition.py'
       - 'drivers/ide.c'
+      - 'tests/test-ppc-sawtooth-ata-aliases.py'
       - 'drivers/ide.h'
       - 'tests/test-ide-discovery.py'
       - 'drivers/pci.c'
@@ -41,6 +42,7 @@ on:
       - 'tests/test-ppc-bootinfo-script.py'
       - 'tests/test-ppc-bootinfo-partition.py'
       - 'drivers/ide.c'
+      - 'tests/test-ppc-sawtooth-ata-aliases.py'
       - 'drivers/ide.h'
       - 'tests/test-ide-discovery.py'
       - 'drivers/pci.c'
@@ -75,6 +77,8 @@ jobs:
         run: python3 tests/test-ppc-multiple-displays.py
       - name: Compile and validate bounded fw_cfg bootorder formatting
         run: python3 tests/test-ppc-bootorder-format.py
+      - name: Verify stable Sawtooth ATA aliases and bounded controller probes
+        run: python3 tests/test-ppc-sawtooth-ata-aliases.py
       - name: Verify IDE discovery excludes uninitialized ATA and ATAPI devices
         if: ${{ !cancelled() }}
         run: python3 tests/test-ide-discovery.py

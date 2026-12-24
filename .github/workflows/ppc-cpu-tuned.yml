@@ -13,6 +13,8 @@ on:
       - 'tests/test-ppc-boot-bat.py'
       - 'tests/test-ppc-g4-cpu-models.py'
       - 'drivers/pci_database.c'
+      - 'drivers/ide.c'
+      - 'tests/test-ppc-sawtooth-ata-aliases.py'
       - 'drivers/macio.c'
       - 'include/drivers/pci.h'
       - 'tests/test-ppc-sawtooth-usb.py'
@@ -49,6 +51,7 @@ jobs:
           python3 tests/test-ppc-g4-cpu-models.py
           python3 tests/test-ppc-boot-bat.py
           python3 tests/test-ppc-sawtooth-usb.py
+          python3 tests/test-ppc-sawtooth-ata-aliases.py
       - name: Configure the selected CPU scheduling model
         shell: bash
         run: |

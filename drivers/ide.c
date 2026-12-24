@@ -46,7 +46,6 @@ DECLARE_UNNAMED_NODE( ob_ide_ctrl, 0, sizeof(int));
 #else
 #define IDE_NUM_CHANNELS CONFIG_IDE_NUM_CHANNELS
 #endif
-#define IDE_MAX_CHANNELS 4
 
 #ifndef CONFIG_IDE_FIRST_UNIT
 #define FIRST_UNIT 0
@@ -1317,63 +1316,158 @@ NODE_METHODS(ob_ide_ctrl) = {
 	{ "dma-sync",		ob_ide_dma_sync		},
 };
 
-static void set_cd_alias(const char *path)
+static int macio_has_sawtooth_ata_map(void)
 {
-	phandle_t aliases;
+#if defined(CONFIG_DRIVER_MACIO) && defined(CONFIG_DRIVER_FW_CFG)
+    uint16_t selector;
+    uint32_t size;
+    uint8_t version;
 
-	aliases = find_dev("/aliases");
-
-	if (get_property(aliases, "cd", NULL))
-		return;
-
-	set_property(aliases, "cd", path, strlen(path) + 1);
-	set_property(aliases, "cdrom", path, strlen(path) + 1);
+    if (is_powermac3_1() &&
+        fw_cfg_find_file("etc/ppc/sawtooth-ata-map", &selector, &size) &&
+        size == sizeof(version)) {
+        fw_cfg_read(selector, (char *)&version, sizeof(version));
+        return version == 1;
+    }
+#endif
+    return 0;
 }
 
-static void set_hd_alias(const char *path)
+/*
+ * A board_slot of 0..3 identifies a physical KeyLargo drive position.
+ * Expansion controllers use -1. Reserve all four numbered compatibility
+ * aliases even when the onboard channels are empty; an add-in controller
+ * must not renumber the native ide/ultra aliases as it is discovered.
+ */
+static void ide_publish_aliases(const char *path, int media,
+                                int sawtooth_map, int board_slot)
 {
-	phandle_t aliases;
+    static unsigned ide_counter;
+    static unsigned cd_priority, hd_priority;
+    phandle_t aliases = find_dev("/aliases");
+    unsigned priority = 1;
+    unsigned *previous;
+    const char *primary, *alternate;
+    char name[24];
 
-	aliases = find_dev("/aliases");
+    if (!aliases)
+        return;
 
-	if (get_property(aliases, "hd", NULL))
-		return;
+    if (sawtooth_map && board_slot >= 0 && board_slot < 4) {
+        snprintf(name, sizeof(name), "ide%d", board_slot);
+        set_property(aliases, name, path, strlen(path) + 1);
+        if (board_slot >= 2) {
+            snprintf(name, sizeof(name), "ultra%d", board_slot - 2);
+            set_property(aliases, name, path, strlen(path) + 1);
+        }
+        /* Prefer the native channel for the media, then its master. */
+        priority = 2 + !(board_slot & 1);
+        if ((media == ide_media_disk && board_slot >= 2) ||
+            (media == ide_media_cdrom && board_slot < 2))
+            priority += 2;
+    } else {
+        if (sawtooth_map && ide_counter < 4)
+            ide_counter = 4;
+        snprintf(name, sizeof(name), "ide%u", ide_counter++);
+        set_property(aliases, name, path, strlen(path) + 1);
+    }
 
-	set_property(aliases, "hd", path, strlen(path) + 1);
-	set_property(aliases, "disk", path, strlen(path) + 1);
+    if (media == ide_media_cdrom) {
+        primary = "cd";
+        alternate = "cdrom";
+        previous = &cd_priority;
+    } else if (media == ide_media_disk) {
+        primary = "hd";
+        alternate = "disk";
+        previous = &hd_priority;
+    } else {
+        return;
+    }
+
+    /* Preserve aliases other subsystems installed. Replace only our own
+     * fallback when a better matching onboard drive is discovered later. */
+    if (get_property(aliases, primary, NULL) &&
+        (!*previous || priority <= *previous))
+        return;
+
+    set_property(aliases, primary, path, strlen(path) + 1);
+    set_property(aliases, alternate, path, strlen(path) + 1);
+    *previous = priority;
 }
 
-static void set_ide_alias(const char *path)
+/* Publish one IDENTIFY-confirmed drive for either port-I/O or MacIO. */
+static void ide_publish_drive(struct ide_drive *drive, int sawtooth_map,
+                              int board_slot)
 {
-	phandle_t aliases;
-	static int ide_counter = 0;
-	char idestr[8];
+    phandle_t node;
+    const char *media;
+    char *path;
 
-	aliases = find_dev("/aliases");
+    if (!drive->present)
+        return;
 
-	snprintf(idestr, sizeof(idestr), "ide%d", ide_counter++);
-	set_property(aliases, idestr, path, strlen(path) + 1);
+    switch (drive->media) {
+    case ide_media_floppy:
+        media = "floppy";
+        break;
+    case ide_media_cdrom:
+        media = "cdrom";
+        break;
+    case ide_media_optical:
+        media = "mo";
+        break;
+    case ide_media_disk:
+        media = "disk";
+        break;
+    default:
+        media = "UNKNOWN";
+        break;
+    }
+
+    IDE_DPRINTF("    drive%d [ATA%s %s]: %s\n", drive->unit,
+                drive->type == ide_type_atapi ? "PI" : "", media, drive->model);
+    fword("new-device");
+    node = get_cur_dev();
+    set_int_property(node, "reg", drive->unit);
+    push_str(media);
+    fword("device-name");
+    push_str("block");
+    fword("device-type");
+    PUSH(pointer2cell(drive));
+    feval("value drive");
+    BIND_NODE_METHODS(node, ob_ide);
+    fword("is-deblocker");
+    fword("finish-device");
+
+    path = get_path_from_ph(node);
+    if (path) {
+        ide_publish_aliases(path, drive->media, sawtooth_map, board_slot);
+        free(path);
+    }
 }
 
 int ob_ide_init(const char *path, uint32_t io_port0, uint32_t ctl_port0,
 		uint32_t io_port1, uint32_t ctl_port1)
 {
 	int i, j;
-	char nodebuff[128];
+	int sawtooth_map = macio_has_sawtooth_ata_map();
 	phandle_t dnode;
 	struct ide_channel *chan;
-	int io_ports[IDE_MAX_CHANNELS];
-	int ctl_ports[IDE_MAX_CHANNELS];
+	const uint32_t io_ports[] = { io_port0, io_port1 };
+	const uint32_t ctl_ports[] = { ctl_port0, ctl_port1 };
 	u32 props[6];
 
-	io_ports[0] = io_port0;
-	ctl_ports[0] = ctl_port0;
-	io_ports[1] = io_port1;
-	ctl_ports[1] = ctl_port1;
-
-	for (i = 0; i < IDE_NUM_CHANNELS; i++, current_channel++) {
+	/* Only probe channels actually supplied by this controller. */
+	for (i = 0; i < IDE_NUM_CHANNELS &&
+	     i < (int)(sizeof(io_ports) / sizeof(io_ports[0]));
+	     i++, current_channel++) {
+		if (!io_ports[i] || !ctl_ports[i])
+			continue;
 
 		chan = malloc(sizeof(struct ide_channel));
+		if (!chan)
+			return -1;
+		memset(chan, 0, sizeof(*chan));
 
 		chan->mmio = 0;
 
@@ -1407,8 +1501,10 @@ int ob_ide_init(const char *path, uint32_t io_port0, uint32_t ctl_port0,
 
 		ob_ide_probe(chan);
 
-		if (!chan->present)
+		if (!chan->present) {
+			free(chan);
 			continue;
+		}
 
 		ob_ide_identify_drives(chan);
 
@@ -1444,58 +1540,8 @@ int ob_ide_init(const char *path, uint32_t io_port0, uint32_t ctl_port0,
 		            current_channel, chan->io_regs[0],
 		            chan->io_regs[0] + 7, chan->io_regs[8]);
 
-		for (j = 0; j < 2; j++) {
-			struct ide_drive *drive = &chan->drives[j];
-                        const char *media = "UNKNOWN";
-
-			if (!drive->present)
-				continue;
-
-			IDE_DPRINTF("    drive%d [ATA%s ", j,
-			            drive->type == ide_type_atapi ? "PI" : "");
-			switch (drive->media) {
-				case ide_media_floppy:
-					media = "floppy";
-					break;
-				case ide_media_cdrom:
-					media = "cdrom";
-					break;
-				case ide_media_optical:
-					media = "mo";
-					break;
-				case ide_media_disk:
-					media = "disk";
-					break;
-			}
-
-			IDE_DPRINTF("%s]: %s\n", media, drive->model);
-
-			fword("new-device");
-			dnode = get_cur_dev();
-			set_int_property(dnode, "reg", j);
-			push_str(media);
-			fword("device-name");
-
-			push_str("block");
-			fword("device-type");
-
-			PUSH(pointer2cell(drive));
-			feval("value drive");
-
-			BIND_NODE_METHODS(dnode, ob_ide);
-			fword("is-deblocker");
-
-			fword("finish-device");
-
-			/* create aliases */
-			snprintf(nodebuff, sizeof(nodebuff), "%s",
-				 get_path_from_ph(dnode));
-			set_ide_alias(nodebuff);
-			if (drive->media == ide_media_cdrom)
-				set_cd_alias(nodebuff);
-			if (drive->media == ide_media_disk)
-				set_hd_alias(nodebuff);
-		}
+		for (j = 0; j < 2; j++)
+			ide_publish_drive(&chan->drives[j], sawtooth_map, -1);
 
 		fword("finish-device");
 	}
@@ -1567,22 +1613,6 @@ macio_ide_outsw(struct ide_channel *chan,
 #define MACIO_IDE_SIZE		0x00001000
 #define MACIO_SAWTOOTH_ATA4_OFFSET 0x0001f000
 
-static int macio_has_sawtooth_ata_map(void)
-{
-#ifdef CONFIG_DRIVER_FW_CFG
-    uint16_t selector;
-    uint32_t size;
-    uint8_t version;
-
-    if (is_powermac3_1() &&
-        fw_cfg_find_file("etc/ppc/sawtooth-ata-map", &selector, &size) &&
-        size == sizeof(version)) {
-        fw_cfg_read(selector, (char *)&version, sizeof(version));
-        return version == 1;
-    }
-#endif
-    return 0;
-}
 
 int macio_ide_init(const char *path, uint32_t addr, int nb_channels)
 {
@@ -1599,6 +1629,9 @@ int macio_ide_init(const char *path, uint32_t addr, int nb_channels)
                                   MACIO_IDE_OFFSET + i * MACIO_IDE_SIZE;
 
 		chan = malloc(sizeof(struct ide_channel));
+		if (!chan)
+			return -1;
+		memset(chan, 0, sizeof(*chan));
 
 		chan->mmio = addr + offset;
 
@@ -1718,57 +1751,9 @@ int macio_ide_init(const char *path, uint32_t addr, int nb_channels)
 
 		BIND_NODE_METHODS(dnode, ob_ide_ctrl);
 
-		for (j = 0; j < 2; j++) {
-			struct ide_drive *drive = &chan->drives[j];
-                        const char *media = "UNKNOWN";
-
-			if (!drive->present)
-				continue;
-
-			IDE_DPRINTF("    drive%d [ATA%s ", j,
-			            drive->type == ide_type_atapi ? "PI" : "");
-			switch (drive->media) {
-				case ide_media_floppy:
-					media = "floppy";
-					break;
-				case ide_media_cdrom:
-					media = "cdrom";
-					break;
-				case ide_media_optical:
-					media = "mo";
-					break;
-				case ide_media_disk:
-					media = "disk";
-					break;
-			}
-			IDE_DPRINTF("%s]: %s\n", media, drive->model);
-
-			fword("new-device");
-			dnode = get_cur_dev();
-			set_int_property(dnode, "reg", j);
-			push_str(media);
-			fword("device-name");
-
-			push_str("block");
-			fword("device-type");
-
-			PUSH(pointer2cell(drive));
-			feval("value drive");
-
-			BIND_NODE_METHODS(dnode, ob_ide);
-			fword("is-deblocker");
-
-			fword("finish-device");
-
-			/* create aliases */
-			snprintf(nodebuff, sizeof(nodebuff), "%s",
-				 get_path_from_ph(dnode));
-			set_ide_alias(nodebuff);
-			if (drive->media == ide_media_cdrom)
-				set_cd_alias(nodebuff);
-			if (drive->media == ide_media_disk)
-				set_hd_alias(nodebuff);
-		}
+		for (j = 0; j < 2; j++)
+			ide_publish_drive(&chan->drives[j], sawtooth_ata_map,
+			                  sawtooth_ata_map && i < 2 ? i * 2 + j : -1);
 
 		fword("finish-device");
 	}

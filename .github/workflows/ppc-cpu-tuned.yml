@@ -1,0 +1,79 @@
+name: CPU-tuned PowerPC OpenBIOS ROMs
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'config/scripts/switch-arch'
+      - 'tests/test-config-variables.sh'
+      - 'Makefile.target'
+      - '.github/workflows/ppc-cpu-tuned.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/retrochristian5000/ppc-firmware-builder:sha-d75c8c5
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    strategy:
+      fail-fast: false
+      matrix:
+        tune: ['750', '7400', '7450']
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Validate tune isolation and rejected compiler probes
+        run: sh tests/test-config-variables.sh
+      - name: Configure the selected CPU scheduling model
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir build-tuned
+          (
+            cd build-tuned
+            OPENBIOS_PPC_TUNE="${{ matrix.tune }}" \
+              CROSS_COMPILE=powerpc-linux-gnu- ../config/scripts/switch-arch qemu-ppc
+          )
+          make -C build-tuned/obj-ppc info
+          # The target ISA macros must match the untuned 604 baseline.
+          for mode in base tuned; do
+            args=()
+            if [[ "$mode" == tuned ]]; then args+=("-mtune=${{ matrix.tune }}"); fi
+            powerpc-linux-gnu-gcc -m32 -mbig-endian -mcpu=604 -msoft-float \
+              "${args[@]}" -dM -E -x c /dev/null | LC_ALL=C sort > "$mode.macros"
+          done
+          cmp base.macros tuned.macros
+      - name: Build the CPU-tuned firmware
+        run: make -C build-tuned/obj-ppc -j2 V=1
+      - name: Check ROM load ABI and prepare named artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          rom=build-tuned/obj-ppc/openbios-qemu.elf
+          test -s "$rom"
+          powerpc-linux-gnu-readelf -hW "$rom" | tee header.txt
+          grep -Eq 'Class:[[:space:]]+ELF32' header.txt
+          grep -Eq 'Data:.*big endian' header.txt
+          grep -Eq 'Machine:[[:space:]]+PowerPC' header.txt
+          powerpc-linux-gnu-readelf -lW "$rom" | tee segments.txt
+          if grep -Eq '^ *LOAD.*W *E' segments.txt; then
+            echo 'error: writable executable ROM segment' >&2
+            exit 1
+          fi
+          mkdir output
+          cp "$rom" "output/openbios-ppc-tuned-${{ matrix.tune }}"
+          cp header.txt segments.txt output/
+          make -C build-tuned/obj-ppc info > output/build-flags.txt
+          (cd output && sha256sum openbios-ppc-tuned-* > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: openbios-ppc-tuned-${{ matrix.tune }}
+          path: output/
+          if-no-files-found: error

@@ -13,6 +13,7 @@ if [ x"$1" = x -o "$1" = "-help" ]; then
   printf "Add \"builtin-\" prefix to compile openbios-builtin executables\n\n"
   printf "Without prefixes, builtin and unix targets are selected\n\n"
   printf "Special targets: mol-ppc briq-ppc pearpc-ppc qemu-ppc qemu-ppc64 xbox-x86\n\n"
+  printf "For qemu-ppc only: OPENBIOS_PPC_TUNE=604|750|7400|7450|970 (default: generic)\n"
   printf "Example: $0 builtin-sparc32 unix-amd64 builtin-amd64\n"
   exit 0
 fi
@@ -30,6 +31,24 @@ case "$OPENBIOS_PPC_PROFILE" in
         ;;
     *)
         echo "Invalid OPENBIOS_PPC_PROFILE: $OPENBIOS_PPC_PROFILE" >&2
+        exit 1
+        ;;
+esac
+
+# Tuning changes scheduling, not the 604 ISA or the PPC32 calling ABI.
+# Require an isolated qemu-ppc configuration rather than tuning hosted tools
+# or accidentally applying a 32-bit tuning choice to another architecture.
+OPENBIOS_PPC_TUNE=${OPENBIOS_PPC_TUNE:-generic}
+case "$OPENBIOS_PPC_TUNE" in
+    generic) ;;
+    604|750|7400|7450|970)
+        if [ "$#" -ne 1 ] || [ "$1" != qemu-ppc ]; then
+            echo "OPENBIOS_PPC_TUNE requires the single qemu-ppc target" >&2
+            exit 1
+        fi
+        ;;
+    *)
+        echo "Invalid OPENBIOS_PPC_TUNE: $OPENBIOS_PPC_TUNE" >&2
         exit 1
         ;;
 esac
@@ -333,6 +352,17 @@ for ARCH in $arch_list; do
             # 604 cpu includes support for PReP as well as Mac
             CFLAGS="-m32 -mbig-endian -mcpu=604 -msoft-float -fno-builtin-bcopy -fno-builtin-log2 -fno-stack-protector -fno-pic"
             AS_FLAGS="-m32 -Wa,-a32"
+            if [ "$OPENBIOS_PPC_TUNE" != generic ]; then
+                # Probe the selected cross compiler before changing the tree.
+                # Reject an unsupported tune rather than silently using 604.
+                if ! printf 'int openbios_tune_probe;\n' |
+                    "${TARGET}gcc" $CFLAGS "-mtune=$OPENBIOS_PPC_TUNE" \
+                        -Werror -x c -fsyntax-only -; then
+                    echo "PowerPC compiler does not support -mtune=$OPENBIOS_PPC_TUNE" >&2
+                    exit 1
+                fi
+                CFLAGS="$CFLAGS -mtune=$OPENBIOS_PPC_TUNE"
+            fi
         else
             CFLAGS="-fno-builtin -fno-stack-protector"
             AS_FLAGS=

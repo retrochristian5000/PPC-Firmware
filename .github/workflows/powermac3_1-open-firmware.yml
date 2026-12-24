@@ -17,6 +17,9 @@ on:
       - 'drivers/ide.h'
       - 'tests/test-ide-discovery.py'
       - 'drivers/pci.c'
+      - 'drivers/pci_database.c'
+      - 'include/drivers/pci.h'
+      - 'tests/test-ppc-sawtooth-usb.py'
       - 'include/arch/ppc/pci.h'
       - 'tests/test-uninorth-map-in.py'
       - 'drivers/vga.fs'
@@ -41,6 +44,9 @@ on:
       - 'drivers/ide.h'
       - 'tests/test-ide-discovery.py'
       - 'drivers/pci.c'
+      - 'drivers/pci_database.c'
+      - 'include/drivers/pci.h'
+      - 'tests/test-ppc-sawtooth-usb.py'
       - 'include/arch/ppc/pci.h'
       - 'tests/test-uninorth-map-in.py'
       - 'drivers/vga.fs'
@@ -61,6 +67,8 @@ jobs:
     steps:
       - name: Check out OpenBIOS
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Verify KeyLargo USB PCI binding, clock IDs and aliases
+        run: python3 tests/test-ppc-sawtooth-usb.py
       - name: Verify historical PowerMac3,1 Open Firmware contract
         run: python3 tests/test-powermac3_1-open-firmware.py
       - name: Verify boot framebuffer isolation with multiple PCI displays

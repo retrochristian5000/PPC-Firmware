@@ -12,6 +12,10 @@ on:
       - 'include/arch/ppc/processor.h'
       - 'tests/test-ppc-boot-bat.py'
       - 'tests/test-ppc-g4-cpu-models.py'
+      - 'drivers/pci_database.c'
+      - 'drivers/macio.c'
+      - 'include/drivers/pci.h'
+      - 'tests/test-ppc-sawtooth-usb.py'
       - '.github/workflows/ppc-cpu-tuned.yml'
   workflow_dispatch:
 
@@ -44,6 +48,7 @@ jobs:
           fi
           python3 tests/test-ppc-g4-cpu-models.py
           python3 tests/test-ppc-boot-bat.py
+          python3 tests/test-ppc-sawtooth-usb.py
       - name: Configure the selected CPU scheduling model
         shell: bash
         run: |

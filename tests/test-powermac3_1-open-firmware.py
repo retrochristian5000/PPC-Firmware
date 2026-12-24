@@ -49,7 +49,9 @@ require(usb_block, "if (!is_powermac3_1())", "Sawtooth USB identity gate")
 alias_start = MACIO.index("static void ob_unin_set_sawtooth_aliases")
 alias_end = MACIO.index("static int macio_nvram_shift", alias_start)
 alias_block = MACIO[alias_start:alias_end]
-require(alias_block, "find_dev(aliases[i].path)", "alias target existence guard")
+require(alias_block, "find_dev(aliases[i].path)", "alias target lookup")
+require(alias_block, "if (node && (!usb_alias || ob_unin_is_keylargo_usb(node)))",
+        "alias existence and USB identity guard")
 require(alias_block, "if (!is_powermac3_1())", "Sawtooth alias gate")
 for alias, path in (
     ("pci0", "/pci@f0000000"),

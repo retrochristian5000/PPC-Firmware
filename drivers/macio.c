@@ -125,6 +125,16 @@ static void ob_unin_scan_extra_pci_roots(void)
     arch = saved_arch;
 }
 
+/* A replacement PCI USB card must not acquire KeyLargo power data. */
+static int ob_unin_is_keylargo_usb(phandle_t node)
+{
+    return node &&
+           get_int_property(node, "vendor-id", NULL) == PCI_VENDOR_ID_APPLE &&
+           get_int_property(node, "device-id", NULL) ==
+               PCI_DEVICE_ID_APPLE_KEYLARGO_USB &&
+           get_int_property(node, "class-code", NULL) == 0x0c0310;
+}
+
 static void ob_unin_set_sawtooth_usb_clock_ids(void)
 {
     static const struct {
@@ -149,7 +159,7 @@ static void ob_unin_set_sawtooth_usb_clock_ids(void)
     for (i = 0; i < sizeof(usb) / sizeof(usb[0]); i++) {
         phandle_t dnode = find_dev(usb[i].path);
 
-        if (dnode) {
+        if (ob_unin_is_keylargo_usb(dnode)) {
             set_property(dnode, "AAPL,clock-id", usb[i].clock_id,
                          strlen(usb[i].clock_id) + 1);
         }
@@ -195,7 +205,11 @@ static void ob_unin_set_sawtooth_aliases(void)
      * manufacture aliases for devices QEMU did not instantiate.
      */
     for (i = 0; i < sizeof(aliases) / sizeof(aliases[0]); i++) {
-        if (find_dev(aliases[i].path)) {
+        phandle_t node = find_dev(aliases[i].path);
+        int usb_alias = !strcmp(aliases[i].name, "usb0") ||
+                        !strcmp(aliases[i].name, "usb1");
+
+        if (node && (!usb_alias || ob_unin_is_keylargo_usb(node))) {
             set_property(aliases_node, aliases[i].name, aliases[i].path,
                          strlen(aliases[i].path) + 1);
         }

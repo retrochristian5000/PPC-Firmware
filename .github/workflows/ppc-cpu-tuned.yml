@@ -7,6 +7,11 @@ on:
       - 'config/scripts/switch-arch'
       - 'tests/test-config-variables.sh'
       - 'Makefile.target'
+      - 'arch/ppc/qemu/init.c'
+      - 'arch/ppc/qemu/ofmem.c'
+      - 'include/arch/ppc/processor.h'
+      - 'tests/test-ppc-boot-bat.py'
+      - 'tests/test-ppc-g4-cpu-models.py'
       - '.github/workflows/ppc-cpu-tuned.yml'
   workflow_dispatch:
 
@@ -31,6 +36,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Validate tune isolation and rejected compiler probes
         run: sh tests/test-config-variables.sh
+      - name: Verify G4 family identity and boot BAT reset
+        run: |
+          if ! command -v python3 >/dev/null; then
+            apt-get update
+            apt-get install -y --no-install-recommends python3
+          fi
+          python3 tests/test-ppc-g4-cpu-models.py
+          python3 tests/test-ppc-boot-bat.py
       - name: Configure the selected CPU scheduling model
         shell: bash
         run: |

@@ -153,6 +153,7 @@ ppc_has_guest_startup_disk(const char *device)
 struct cpudef {
     unsigned int iu_version;
     const char *name;
+    const char *model;
     int icache_size, dcache_size;
     int icache_sets, dcache_sets;
     int icache_block_size, dcache_block_size;
@@ -503,6 +504,16 @@ cpu_generic_init(const struct cpudef *cpu)
     push_str("cpu-version");
     fword("property");
 
+    /* Preserve the historical node name used by guest firmware paths.
+     * A model property can distinguish PVR families without pretending
+     * that the revision identifies every package sharing that PVR. */
+    if (cpu->model) {
+        push_str(cpu->model);
+        fword("encode-string");
+        push_str("model");
+        fword("property");
+    }
+
     PUSH(cpu->dcache_size);
     fword("encode-int");
     push_str("d-cache-size");
@@ -721,6 +732,7 @@ static const struct cpudef ppc_defs[] = {
     { // XXX find out real values
         .iu_version = 0x80040000,
         .name = "PowerPC,MPC86xx",
+        .model = "MPC7448/e600",
         .icache_size = 0x8000,
         .dcache_size = 0x8000,
         .icache_sets = 0x80,
@@ -729,7 +741,7 @@ static const struct cpudef ppc_defs[] = {
         .dcache_block_size = 0x20,
         .tlb_sets = 0x40,
         .tlb_size = 0x80,
-        .initfn = cpu_750_init,
+        .initfn = cpu_g4_init,
     },
     {
         .iu_version = 0x000080000,
@@ -786,6 +798,7 @@ static const struct cpudef ppc_defs[] = {
     { // XXX find out real values
         .iu_version = 0x800c0000,
         .name = "PowerPC,74xx",
+        .model = "MPC7410",
         .icache_size = 0x8000,
         .dcache_size = 0x8000,
         .icache_sets = 0x80,
@@ -794,11 +807,12 @@ static const struct cpudef ppc_defs[] = {
         .dcache_block_size = 0x20,
         .tlb_sets = 0x40,
         .tlb_size = 0x80,
-        .initfn = cpu_750_init,
+        .initfn = cpu_g4_init,
     },
     {
         .iu_version = 0x0000c0000,
         .name = "PowerPC,G4",
+        .model = "MPC7400",
         .icache_size = 0x8000,
         .dcache_size = 0x8000,
         .icache_sets = 0x80,
@@ -812,6 +826,7 @@ static const struct cpudef ppc_defs[] = {
     {
         .iu_version = 0x80000000,
         .name = "PowerPC,G4",
+        .model = "MPC7450/7451/7441",
         .icache_size = 0x8000,
         .dcache_size = 0x8000,
         .icache_sets = 0x80,
@@ -825,6 +840,7 @@ static const struct cpudef ppc_defs[] = {
     {
         .iu_version = 0x80010000,
         .name = "PowerPC,G4",
+        .model = "MPC7455/7445",
         .icache_size = 0x8000,
         .dcache_size = 0x8000,
         .icache_sets = 0x80,
@@ -838,6 +854,7 @@ static const struct cpudef ppc_defs[] = {
     {
         .iu_version = 0x80020000,
         .name = "PowerPC,G4",
+        .model = "MPC7457/7447",
         .icache_size = 0x8000,
         .dcache_size = 0x8000,
         .icache_sets = 0x80,
@@ -851,6 +868,7 @@ static const struct cpudef ppc_defs[] = {
     {
         .iu_version = 0x80030000,
         .name = "PowerPC,G4",
+        .model = "MPC7447A",
         .icache_size = 0x8000,
         .dcache_size = 0x8000,
         .icache_sets = 0x80,

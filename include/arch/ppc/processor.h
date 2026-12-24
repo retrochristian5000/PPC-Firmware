@@ -111,6 +111,16 @@
 #define S_DBAT2L	541
 #define S_DBAT3U	542
 #define S_DBAT3L	543
+/* MPC7445/7455 and later optional high BAT pairs. */
+#define S_IBAT4U        560
+#define S_IBAT5U        562
+#define S_IBAT6U        564
+#define S_IBAT7U        566
+#define S_DBAT4U        568
+#define S_DBAT5U        570
+#define S_DBAT6U        572
+#define S_DBAT7U        574
+#define HID0_74XX_HIGH_BAT_EN 0x00800000UL
 #define S_UMMCR2	928
 #define S_UPMC5		929	/* User Performance Monitor Counter Register */
 #define S_UPMC6		930

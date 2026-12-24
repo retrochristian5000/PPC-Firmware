@@ -695,14 +695,29 @@ static void copy_rom_shadow(char *ram, const char *rom,
     flush_icache_range(ram + OF_CODE_SIZE - 4, ram + OF_CODE_SIZE);
 }
 
-static void reset_7400_boot_mmu(void)
+static void reset_g4_boot_mmu(void)
 {
     unsigned int version = mfpvr() >> 16;
-    unsigned long ea;
+    unsigned long ea, hid0;
+    int high_bats = 0;
 
-    /* 7400/7410 have four IBAT and four DBAT pairs. */
-    if (version != 0x000c && version != 0x800c)
+    switch (version) {
+    case 0x000c: /* MPC7400 */
+    case 0x800c: /* MPC7410 */
+    case 0x8000: /* MPC7450/7451/7441 */
+        break;
+    case 0x8001: /* MPC7455/7445 */
+    case 0x8002: /* MPC7457/7447 */
+    case 0x8003: /* MPC7447A */
+    case 0x8004: /* MPC7448/e600 */
+        /* Only these families implement HID0[HIGH_BAT_EN]. Never access
+         * the high SPRs on earlier G4s or while the pairs are disabled. */
+        asm volatile("mfspr %0, 1008" : "=r" (hid0));
+        high_bats = !!(hid0 & HID0_74XX_HIGH_BAT_EN);
+        break;
+    default:
         return;
+    }
 
     /* BAT and TLB contents are undefined at reset. Disable BAT hits
      * before installing the hash mappings for the RAM shadow. */
@@ -715,9 +730,19 @@ static void reset_7400_boot_mmu(void)
     mtspr(S_DBAT1U, 0UL);
     mtspr(S_DBAT2U, 0UL);
     mtspr(S_DBAT3U, 0UL);
+    if (high_bats) {
+        mtspr(S_IBAT4U, 0UL);
+        mtspr(S_IBAT5U, 0UL);
+        mtspr(S_IBAT6U, 0UL);
+        mtspr(S_IBAT7U, 0UL);
+        mtspr(S_DBAT4U, 0UL);
+        mtspr(S_DBAT5U, 0UL);
+        mtspr(S_DBAT6U, 0UL);
+        mtspr(S_DBAT7U, 0UL);
+    }
     asm volatile("sync; isync" ::: "memory");
 
-    /* MPC7400/7410 implement indexed tlbie, not tlbia. */
+    /* The G4/e600 families use indexed tlbie; do not rely on tlbia. */
     for (ea = 0; ea < 64 * BOOT_PAGE_SIZE; ea += BOOT_PAGE_SIZE)
         asm volatile("tlbie %0" :: "r" (ea) : "memory");
     asm volatile("sync; tlbsync; sync; isync" ::: "memory");
@@ -735,7 +760,7 @@ setup_mmu(unsigned long ramsize)
     int i;
 
     /* Reset boot translations while MSR[IR,DR] are still clear. */
-    reset_7400_boot_mmu();
+    reset_g4_boot_mmu();
 
     /* SDR1: Storage Description Register 1 */
 

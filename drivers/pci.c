@@ -328,7 +328,8 @@ ob_pci_decode_unit(int *idx)
 static void
 ob_pci_encode_unit(int *idx)
 {
-	char buf[28];
+	/* Forth reads the string after this function has returned. */
+	static char buf[28];
 	cell hi = POP();
 	cell mid = POP();
 	cell lo = POP();

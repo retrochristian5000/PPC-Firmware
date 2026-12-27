@@ -504,7 +504,8 @@ ob_macio_decode_unit(void *private)
 static void
 ob_macio_encode_unit(void *private)
 {
-	char buf[8];
+	/* Forth reads the string after this function has returned. */
+	static char buf[9];
 
 	ucell addr = POP();
 

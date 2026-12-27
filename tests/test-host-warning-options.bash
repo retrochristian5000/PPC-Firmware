@@ -17,19 +17,19 @@ done
 # HOSTCC may be Clang, so GCC-only warnings must be probed before they are
 # passed to host tools. PowerPC target CFLAGS remain protected separately by
 # the Clang compatibility driver.
-if grep -Eq '^HOSTCFLAGS\\+=[[:space:]]+-Wbuiltin-declaration-mismatch([[:space:]]|$)' "$MAKEFILE"; then
+if grep -Eq '^(override )?HOSTCFLAGS[[:space:]]*\+=.*[[:space:]]-Wbuiltin-declaration-mismatch([[:space:]]|$)' "$MAKEFILE"; then
     echo 'error: GCC-only builtin declaration warning is unconditional in HOSTCFLAGS' >&2
     exit 1
 fi
 
 grep -Fq 'host-cc-option = $(shell' "$MAKEFILE"
-if grep -Eq '^HOSTCFLAGS\\+=[[:space:]]+-Wno-maybe-uninitialized([[:space:]]|$)' "$MAKEFILE"; then
+if grep -Eq '^(override )?HOSTCFLAGS[[:space:]]*\+=.*[[:space:]]-Wno-maybe-uninitialized([[:space:]]|$)' "$MAKEFILE"; then
     echo 'error: GCC-only maybe-uninitialized warning is unconditional in HOSTCFLAGS' >&2
     exit 1
 fi
 
-grep -Fq 'HOSTCFLAGS+= $(call host-cc-option,-Wno-maybe-uninitialized)' "$MAKEFILE"
-grep -Fq 'HOSTCFLAGS+= $(call host-cc-option,-Wbuiltin-declaration-mismatch)' "$MAKEFILE"
+grep -Fq 'override HOSTCFLAGS += $(call host-cc-option,-Wno-maybe-uninitialized)' "$MAKEFILE"
+grep -Fq 'override HOSTCFLAGS += $(call host-cc-option,-Wbuiltin-declaration-mismatch)' "$MAKEFILE"
 grep -Eq '^override CFLAGS \+= .*Wbuiltin-declaration-mismatch' "$MAKEFILE"
 
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/openbios-host-warning.XXXXXX")"

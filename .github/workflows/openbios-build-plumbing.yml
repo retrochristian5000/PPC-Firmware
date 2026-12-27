@@ -36,8 +36,12 @@ jobs:
           rm -rf "$scratch"
           mkdir -p "$build"
           printf '#!/bin/sh\nexit 0\n' > "$fake_toke"
-          printf '#!/bin/sh\nexit 0\n' > "${fake_prefix}gcc"
-          chmod +x "$fake_toke" "${fake_prefix}gcc"
+          chmod +x "$fake_toke"
+          # switch-arch rejects an explicit prefix that lacks any of these.
+          for tool in gcc as ar ld nm strip ranlib; do
+            printf '#!/bin/sh\nexit 0\n' > "$fake_prefix$tool"
+            chmod +x "$fake_prefix$tool"
+          done
 
           (
             cd "$build"
@@ -47,8 +51,19 @@ jobs:
               "$GITHUB_WORKSPACE/config/scripts/switch-arch" qemu-ppc
           )
 
-          grep -Fx "TARGET=$fake_prefix" "$build/obj-ppc/config.mak"
-          grep -Fx "TOKE=$fake_toke" "$build/obj-ppc/config.mak"
+          grep -Fx "override TARGET := $fake_prefix" "$build/obj-ppc/config.mak"
+          grep -Fx "override TOKE := $fake_toke" "$build/obj-ppc/config.mak"
+
+          # An incomplete explicit prefix must fail, not fall back to another.
+          rm "${fake_prefix}strip"
+          if (
+            cd "$build"
+            HOSTARCH=ppc TOKE="$fake_toke" CROSS_COMPILE="$fake_prefix" \
+              "$GITHUB_WORKSPACE/config/scripts/switch-arch" qemu-ppc
+          ); then
+            echo 'error: switch-arch accepted an incomplete cross toolchain' >&2
+            exit 1
+          fi
 
       - name: Verify POSIX dependency failure
         shell: /bin/sh -e {0}

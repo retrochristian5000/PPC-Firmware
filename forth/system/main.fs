@@ -54,7 +54,7 @@ variable DIAG-list
 
   auto-boot? if
     \ Optional platform hook: 0 = normal, 1 = one-shot boot, 2 = prompt.
-    s" platform-startup-keys" $find if execute else 0 then
+    s" platform-startup-keys" $find if execute else 2drop 0 then
     dup 2 = if
       drop
     else

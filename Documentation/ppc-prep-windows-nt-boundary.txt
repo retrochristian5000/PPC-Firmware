@@ -70,3 +70,27 @@ A real NT boot still requires an independently validated ARC-compatible
 handoff, matching PReP system/HAL model, accessible FAT loader partition,
 NVRAM ARC paths, and later NTFS access by the NT loader. Preserve the
 Mac OS boot path and do not claim boot success from this test.
+
+PReP image byte order (IBM reference design 2.1, August 1995)
+-----------------------------------------------------------
+In IBM MPRH01TSU-02, section 10.3.2, the type 0x41 partition contains
+32-bit little-endian entry offset and image length at bytes 512 and
+516, plus a flag byte at 520. Bit 7 requests Open Firmware services;
+bit 6 describes little-endian code. If bit 7 is clear, bit 6 is only
+informational. Otherwise firmware must establish the requested endian
+mode before invoking the client.
+
+The loader now selects a typed PReP partition ahead of file signatures,
+decodes the fields from bytes, validates image bounds against the actual
+partition and 8 MiB firmware load area, and publishes state only after
+an exact complete transfer. Little-endian OF clients are identified and
+rejected with an explicit message until a verified endian switch and
+client-interface bridge exist. Conventional images may switch modes
+themselves; their informational LE bit does not select the firmware
+ABI. The BE reset ROM and Power Macintosh paths remain separate.
+
+IBM section 7.11 explains that 603/604 reset starts in BE mode and the
+board and CPU endian controls must be synchronized. A compiler flag
+alone cannot implement that transition, and the Windows NT ARC/HAL
+requirements above still apply. No little-endian ELF/ROM alias is
+advertised as bootable.

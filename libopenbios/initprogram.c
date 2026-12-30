@@ -43,6 +43,14 @@ void init_program(void)
 	feval("load-base");
 	addr = POP();
 
+#ifdef CONFIG_LOADER_PREP
+	if (is_prep((char *)cell2pointer(addr))) {
+		BOOT_DIAG("loader: PReP at %lx\n", (unsigned long)addr);
+		prep_init_program();
+		return;
+	}
+#endif
+
 #ifdef CONFIG_LOADER_AOUT
 	if (is_aout((struct exec *)cell2pointer(addr))) {
 		BOOT_DIAG("loader: a.out at %lx\n", (unsigned long)addr);
@@ -95,14 +103,6 @@ void init_program(void)
 	if (is_xcoff((COFF_filehdr_t *)cell2pointer(addr))) {
 		BOOT_DIAG("loader: XCOFF at %lx\n", (unsigned long)addr);
 		xcoff_init_program();
-		return;
-	}
-#endif
-
-#ifdef CONFIG_LOADER_PREP
-	if (is_prep((char *)cell2pointer(addr))) {
-		BOOT_DIAG("loader: PReP at %lx\n", (unsigned long)addr);
-		prep_init_program();
 		return;
 	}
 #endif

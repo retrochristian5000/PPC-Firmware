@@ -31,6 +31,7 @@
 #include "drivers/usb.h"
 #include "qemu/qemu.h"
 #include "libopenbios/ofmem.h"
+#include "libopenbios/prep_load.h"
 #include "openbios-version.h"
 #include "libc/byteorder.h"
 #include "libc/vsprintf.h"
@@ -1557,9 +1558,9 @@ arch_of_init(void)
     /* Allocate 8MB memory at load-base */
     fword("load-base");
     load_base = POP();
-    ofmem_claim_phys(load_base, 0x800000, 0);
-    ofmem_claim_virt(load_base, 0x800000, 0);
-    ofmem_map(load_base, load_base, 0x800000, 0);
-    BOOT_DIAG("load area base=%lx size=0x800000; initialization complete\n",
-              (unsigned long)load_base);
+    ofmem_claim_phys(load_base, PPC_BOOT_LOAD_SIZE, 0);
+    ofmem_claim_virt(load_base, PPC_BOOT_LOAD_SIZE, 0);
+    ofmem_map(load_base, load_base, PPC_BOOT_LOAD_SIZE, 0);
+    BOOT_DIAG("load area base=%lx size=0x%x; initialization complete\n",
+              (unsigned long)load_base, PPC_BOOT_LOAD_SIZE);
 }

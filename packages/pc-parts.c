@@ -33,6 +33,7 @@ typedef struct {
 	ucell	        offs_hi, offs_lo;
         ucell	        size_hi, size_lo;
 	phandle_t	filesystem_ph;
+	int             prep_partition;
 } pcparts_info_t;
 
 DECLARE_NODE( pcparts, INSTALL_OPEN, sizeof(pcparts_info_t), "+/packages/pc-parts" );
@@ -45,7 +46,8 @@ DECLARE_NODE( pcparts, INSTALL_OPEN, sizeof(pcparts_info_t), "+/packages/pc-part
 static inline int has_pc_valid_partition(unsigned char *sect)
 {
 	/* Make sure the partition table contains at least one valid entry */
-	return (sect[0x1c2] != 0 || sect[0x1d2] != 0 || sect[0x1e2] != 0);
+	return (sect[0x1c2] != 0 || sect[0x1d2] != 0 ||
+                sect[0x1e2] != 0 || sect[0x1f2] != 0);
 }
 
 static inline int has_pc_part_magic(unsigned char *sect)
@@ -82,7 +84,7 @@ pcparts_open( pcparts_info_t *di )
 		unsigned char e_cyl;
 		u32 start_sect; /* unaligned little endian */
 		u32 nr_sects; /* ditto */
-	} *p, *partition;
+	} aligned_part, *p = &aligned_part, *partition;
 
 	unsigned char buf[512];
 
@@ -122,11 +124,11 @@ pcparts_open( pcparts_info_t *di )
 		parnum = 0;
 
 	di->filesystem_ph = 0;
+	di->prep_partition = 0;
 	di->read_xt = find_parent_method("read");
 	di->seek_xt = find_parent_method("seek");
 
-	SEEK( 0 );
-	if( READ(buf, 512) != 512 )
+	if (SEEK(0) != 0 || READ(buf, sizeof(buf)) != sizeof(buf))
 		RET(0);
 
 	/* Check Magic */
@@ -140,7 +142,6 @@ pcparts_open( pcparts_info_t *di )
 
 	/* Make sure we use a copy accessible from an aligned pointer (some archs
 	   e.g. SPARC will crash otherwise) */
-	p = malloc(sizeof(struct pc_partition));
 
 	bs = 512;
 
@@ -166,6 +167,8 @@ pcparts_open( pcparts_info_t *di )
 
 		/* If PReP boot partition, exit immediately with no filesystem probe */
 		if (p->type == 0x41) {
+			di->prep_partition = 1;
+			free(str);
 			RET(-1);
 		}
 
@@ -173,12 +176,13 @@ pcparts_open( pcparts_info_t *di )
 	} else {
 		/* Extended partition */
 		int i, cur_part;
-		unsigned long ext_start, cur_table;
+		ducell ext_start, cur_table;
 
 		/* Search for the extended partition
 		 * which contains logical partitions */
 		for (i = 0; i < 4; i++) {
-			if (is_pc_extended_part(p[i].type))
+			memcpy(p, partition + i, sizeof(*p));
+			if (is_pc_extended_part(p->type))
 				break;
 		}
 
@@ -190,15 +194,15 @@ pcparts_open( pcparts_info_t *di )
 		DPRINTF("Extended partition at %d\n", i+1);
 
 		/* Visit each logical partition labels */
-		ext_start = __le32_to_cpu(p[i].start_sect);
+		ext_start = __le32_to_cpu(p->start_sect);
 		cur_table = ext_start;
 		cur_part = 4;
 
 		while (cur_part <= parnum) {
-			DPRINTF("cur_part=%d at %lx\n", cur_part, cur_table);
+			DPRINTF("cur_part=%d at %llx\n", cur_part, (unsigned long long)cur_table);
 
-			SEEK( cur_table * bs );
-			if( READ(buf, sizeof(512)) != sizeof(512) )
+			if (SEEK(cur_table * bs) != 0 ||
+			    READ(buf, sizeof(buf)) != sizeof(buf))
 				RET( 0 );
 
 			if (!has_pc_part_magic(buf)) {
@@ -227,6 +231,8 @@ pcparts_open( pcparts_info_t *di )
 
 				/* If PReP boot partition, exit immediately with no filesystem probe */
 				if (p->type == 0x41) {
+					di->prep_partition = 1;
+					free(str);
 					RET(-1);
 				}
 
@@ -253,7 +259,6 @@ pcparts_open( pcparts_info_t *di )
 		}
 	}
 	
-	free(p);
 
 	if (found) {
 		/* We have a valid partition - so probe for a filesystem at the current offset */
@@ -327,6 +332,14 @@ pcparts_initialize( pcparts_info_t *di )
 	fword("register-partition-package");
 }
 
+/* ( -- size.d ) Zero identifies a non-PReP partition. */
+static void
+pcparts_prep_boot_size(pcparts_info_t *di)
+{
+    DPUSH(di->prep_partition ?
+          (((ducell)di->size_hi << BITS) | di->size_lo) : 0);
+}
+
 /* ( pos.d -- status ) */
 static void
 pcparts_seek(pcparts_info_t *di )
@@ -394,6 +407,7 @@ NODE_METHODS( pcparts ) = {
 	{ "read",	pcparts_read 		},
 	{ "load",	pcparts_load 		},
 	{ "dir",	pcparts_dir 		},
+	{ "prep-boot-size", pcparts_prep_boot_size },
 	{ "get-info",	pcparts_get_info 	},
 	{ "block-size",	pcparts_block_size 	},
 	{ NULL,		pcparts_initialize	},

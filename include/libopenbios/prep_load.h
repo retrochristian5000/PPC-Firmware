@@ -17,6 +17,9 @@
 #ifndef _H_PREPLOAD
 #define _H_PREPLOAD
 
+/* QEMU reserves this load-base area for boot images. */
+#define PPC_BOOT_LOAD_SIZE 0x800000U
+
 extern int prep_load(ihandle_t dev);
 int is_prep(char *addr);
 void prep_init_program(void);

@@ -79,6 +79,15 @@ void load(ihandle_t dev)
 	   drop the address */
 	POP();
 
+	/* A PReP partition is typed by its MBR, not its compatibility block. */
+#ifdef CONFIG_LOADER_PREP
+	if (prep_load(dev) != LOADER_NOT_SUPPORT) {
+            feval("load-state >ls.file-size @");
+            REPORT_LOAD_RESULT("PReP");
+            return;
+        }
+#endif
+
 #ifdef CONFIG_LOADER_ELF
 
 	/* Grab the boot arguments */
@@ -134,14 +143,6 @@ void load(ihandle_t dev)
 	if (bootcode_load(dev) != LOADER_NOT_SUPPORT) {
             feval("load-state >ls.file-size @");
             REPORT_LOAD_RESULT("raw %BOOT");
-            return;
-        }
-#endif
-
-#ifdef CONFIG_LOADER_PREP
-	if (prep_load(dev) != LOADER_NOT_SUPPORT) {
-            feval("load-state >ls.file-size @");
-            REPORT_LOAD_RESULT("PReP");
             return;
         }
 #endif

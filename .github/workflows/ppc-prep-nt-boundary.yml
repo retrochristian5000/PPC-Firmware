@@ -6,12 +6,24 @@ on:
     paths:
       - 'arch/ppc/qemu/init.c'
       - 'libopenbios/client.c'
+      - 'libopenbios/prep_load.c'
+      - 'libopenbios/load.c'
+      - 'libopenbios/initprogram.c'
+      - 'include/libopenbios/prep_load.h'
+      - 'packages/pc-parts.c'
+      - 'tests/test-ppc-prep-endian.py'
       - 'tests/test-ppc-prep-nt-boundary.py'
       - '.github/workflows/ppc-prep-nt-boundary.yml'
   pull_request:
     paths:
       - 'arch/ppc/qemu/init.c'
       - 'libopenbios/client.c'
+      - 'libopenbios/prep_load.c'
+      - 'libopenbios/load.c'
+      - 'libopenbios/initprogram.c'
+      - 'include/libopenbios/prep_load.h'
+      - 'packages/pc-parts.c'
+      - 'tests/test-ppc-prep-endian.py'
       - 'tests/test-ppc-prep-nt-boundary.py'
       - '.github/workflows/ppc-prep-nt-boundary.yml'
 
@@ -24,6 +36,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Check out PPC firmware
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Verify PReP identity and OF client catch ABI
         run: python3 tests/test-ppc-prep-nt-boundary.py
+      - name: Exercise PReP little-endian header and boot mode
+        run: python3 tests/test-ppc-prep-endian.py

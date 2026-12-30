@@ -287,6 +287,7 @@ macparts_open( macparts_info_t *di )
 				(macparts_field_equals(par.pmPartType, sizeof(par.pmPartType), "Apple_Boot") ||
 				macparts_field_equals(par.pmPartType, sizeof(par.pmPartType), "Apple_Bootstrap") ||
 				macparts_field_equals(par.pmPartType, sizeof(par.pmPartType), "Apple_HFS") ||
+				macparts_field_equals(par.pmPartType, sizeof(par.pmPartType), "Apple_HFSX") ||
 				macparts_field_equals(par.pmPartType, sizeof(par.pmPartType), "DOS_FAT_"))) {
 				apple_parnum = i;
 				

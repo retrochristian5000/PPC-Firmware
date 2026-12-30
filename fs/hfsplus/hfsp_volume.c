@@ -35,6 +35,13 @@
 #include "swab.h"
 #include "hfstime.h"
 
+/* TN1150: HFSX version 5 is native-only; never reinterpret unknown versions. */
+static int volume_signature_valid(UInt16 signature, UInt16 version)
+{
+    return (signature == HFSP_VOLHEAD_SIG && version == HFSP_VERSION) ||
+           (signature == HFSX_VOLHEAD_SIG && version == HFSX_VERSION);
+}
+
 
 /* Fill a given buffer with the given block in volume.
  */
@@ -119,10 +126,10 @@ volume_readfork(void *p, hfsp_fork_raw* f)
 static int
 volume_readbuf(hfsp_vh* vh, char * p)
 {
-	if(  (vh->signature = bswabU16_inc(p)) != HFSP_VOLHEAD_SIG)
-		HFSP_ERROR(-1, "This is not a HFS+ volume");
-
-	vh->version		= bswabU16_inc(p);
+	vh->signature = bswabU16_inc(p);
+	vh->version = bswabU16_inc(p);
+	if (!volume_signature_valid(vh->signature, vh->version))
+		HFSP_ERROR(-1, "Unsupported HFS+ or HFSX volume version");
 	vh->attributes   	= bswabU32_inc(p);
 	vh->last_mount_vers	= bswabU32_inc(p);
 	vh->reserved		= bswabU32_inc(p);
@@ -200,14 +207,19 @@ volume_read_wrapper(volume * vol, hfsp_vh* vh)
 		vol->maxblocks = embedl * sect_per_block;
 		vol->startblock = drAlBlSt + embeds * sect_per_block;
 		/* Now we can try to read the embedded HFS+ volume header */
-		return volume_read(vol,vh,2);
+		ret = volume_read(vol, vh, 2);
+		if (!ret && vh->signature != HFSP_VOLHEAD_SIG)
+			HFSP_ERROR(-1, "HFSX must not be wrapped in HFS");
+		return ret;
 	}
-	else if( signature == HFSP_VOLHEAD_SIG) { /* Native HFS+ volume */
+	else if (signature == HFSP_VOLHEAD_SIG || signature == HFSX_VOLHEAD_SIG) {
 		p = buf; // Restore to begin of block
                 ret = volume_readbuf(vh, p);
 		if( !ret ) {
 		    /* When reading the initial partition we must use 512 byte blocks */
 		    vol_size = (uint64_t)vh->blocksize * vh->total_blocks;
+		    if (vol_size / HFSP_BLOCKSZ > (UInt32)-1)
+		        HFSP_ERROR(-1, "HFS+ volume exceeds sector limit");
 		    vol->maxblocks = vol_size / HFSP_BLOCKSZ;
 		}
 		
@@ -243,7 +255,12 @@ volume_open( volume* vol, int os_fd )
 
 	if( volume_read_wrapper(vol, &vol->vol))
 		return -1;
-	if( volume_read(vol, &backup, vol->maxblocks - 2))
+	if (vol->vol.blocksize < HFSP_BLOCKSZ ||
+	    (vol->vol.blocksize & (vol->vol.blocksize - 1)) ||
+	    vol->maxblocks < 4 ||
+	    volume_read(vol, &backup, vol->maxblocks - 2) ||
+	    backup.signature != vol->vol.signature ||
+	    backup.version != vol->vol.version)
 		return -1;
 
 	/* Now switch blksize from HFSP_BLOCKSZ (512) to value given in header
@@ -303,21 +320,17 @@ volume_create_extents_tree(volume* vol)
 int
 volume_probe(int fd, long long offset)
 {
-	UInt16 *vol;
-	int ret = 0;
+    UInt16 vol[HFSP_BLOCKSZ / sizeof(UInt16)];
+    UInt16 signature;
 
-	vol = (UInt16 *)malloc(2 * 1 << HFSP_BLOCKSZ_BITS);
-	os_seek_offset( fd, 2 * (1 << HFSP_BLOCKSZ_BITS) + offset );
-	os_read(fd, vol, 2, HFSP_BLOCKSZ_BITS);
+    if (offset < 0 || offset > __LONG_LONG_MAX__ - 2 * HFSP_BLOCKSZ ||
+        os_seek_offset(fd, offset + 2 * HFSP_BLOCKSZ) ||
+        os_read(fd, vol, 1, HFSP_BLOCKSZ_BITS) != 1)
+        return 0;
 
-	if (__be16_to_cpu(vol[0]) == HFS_VOLHEAD_SIG &&
-		__be16_to_cpu(vol[0x3e]) == HFSP_VOLHEAD_SIG) {
-		ret = -1;
-	} else if (__be16_to_cpu(vol[0]) == HFSP_VOLHEAD_SIG) {
-		ret = -1;
-	}
+    signature = __be16_to_cpu(vol[0]);
+    if (signature == HFS_VOLHEAD_SIG)
+        return __be16_to_cpu(vol[0x3e]) == HFSP_VOLHEAD_SIG ? -1 : 0;
 
-	free(vol);
-	return ret;
+    return volume_signature_valid(signature, __be16_to_cpu(vol[1])) ? -1 : 0;
 }
-

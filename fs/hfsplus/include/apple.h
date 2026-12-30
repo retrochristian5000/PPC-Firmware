@@ -32,9 +32,9 @@ typedef signed char	    SInt8;
 typedef unsigned char	    UInt8;
 typedef signed short	    SInt16;
 typedef unsigned short	    UInt16;
-typedef signed long	    SInt32;
-typedef unsigned long	    UInt32;
-typedef unsigned long	    OSType;
+typedef int32_t             SInt32;
+typedef uint32_t            UInt32;
+typedef uint32_t            OSType;
 typedef unsigned long long  UInt64;
 
 /* A point, normally used by Quickdraw,

@@ -47,6 +47,8 @@ void* record_readkey(void* p, void* buf)
     check = p;
     key->parent_cnid		    = bswabU32_inc(p);
     key->name.strlen = len	    = bswabU16_inc(p);
+    if (len > 255 || key_length != 6 + 2 * len)
+        HFSP_ERROR(EINVAL, "Invalid name length in record_readkey");
     cp = key->name.name;
     for (i=0; i < len; i++, cp++)
 	*cp			    = bswabU16_inc(p);
@@ -281,10 +283,30 @@ int record_key_compare(void* k1, void* k2)
 {
     hfsp_cat_key* key1 = (hfsp_cat_key*) k1;
     hfsp_cat_key* key2 = (hfsp_cat_key*) k2;
-    int diff = key2->parent_cnid - key1->parent_cnid;
+    int diff = (key2->parent_cnid > key1->parent_cnid) -
+               (key2->parent_cnid < key1->parent_cnid);
     if (!diff) // same parent
 	diff = fast_unicode_compare(&key1->name, &key2->name);
     return diff;
+}
+
+/* TN1150: compare unsigned UTF-16 code units without skipping ignorables.
+ * Keep the reversed sign convention used by the B-tree search. */
+int record_key_compare_binary(void *k1, void *k2)
+{
+    const hfsp_cat_key *key1 = k1, *key2 = k2;
+    int diff = (key2->parent_cnid > key1->parent_cnid) -
+               (key2->parent_cnid < key1->parent_cnid);
+    UInt16 i;
+
+    if (diff)
+        return diff;
+    for (i = 0; i < key1->name.strlen && i < key2->name.strlen; i++) {
+        diff = (int)key2->name.name[i] - (int)key1->name.name[i];
+        if (diff)
+            return diff;
+    }
+    return (int)key2->name.strlen - (int)key1->name.strlen;
 }
 
 /* Compare two extent_keys ... */
@@ -307,7 +329,7 @@ static node_buf* record_find_node(btree* tree, void *key)
 {
     int			start, end, mid, comp;  // components of a binary search
     void		*p = NULL;
-    char		curr_key[tree->head.max_key_len];
+    union { hfsp_cat_key cat; hfsp_extent_key extent; } curr_key;
 		    // The current key under examination
     hfsp_key_read	readkey	    = tree->kread;
     hfsp_key_compare	key_compare = tree->kcomp;
@@ -326,10 +348,10 @@ static node_buf* record_find_node(btree* tree, void *key)
 	    p = btree_key_by_index(tree, node, mid);
 	    if (!p)
 		HFSP_ERROR(-1, "record_find_node: unexpected error");
-	    p = readkey  (p, curr_key);
+	    p = readkey  (p, &curr_key);
 	    if (!p)
 		HFSP_ERROR(-1, "record_find_node: unexpected error");
-	    comp = key_compare(curr_key, key);
+	    comp = key_compare(&curr_key, key);
 	    if (comp > 0)
 		start = mid + 1;
 	    else if (comp < 0)
@@ -346,7 +368,7 @@ static node_buf* record_find_node(btree* tree, void *key)
 	    p = btree_key_by_index(tree, node, mid-1);
 	    if (!p)
 		HFSP_ERROR(-1, "record_find_node: unexpected error");
-	    p = readkey  (p, curr_key);
+	    p = readkey  (p, &curr_key);
 	    if (!p)
 		HFSP_ERROR(-1, "record_find_node: unexpected error");
 	}
@@ -376,7 +398,7 @@ record_find_key(btree* tree, void* key, int* keyind, UInt16* node_index)
 	int		    end   = buf->desc.num_rec;
 	int		    mid   = -1;
 	void		    *p    = NULL;
-	char		    curr_key[tree->head.max_key_len];
+	union { hfsp_cat_key cat; hfsp_extent_key extent; } curr_key;
 	hfsp_key_read	    readkey	= tree->kread;
 	hfsp_key_compare    key_compare = tree->kcomp;
 	while (start < end)
@@ -385,10 +407,10 @@ record_find_key(btree* tree, void* key, int* keyind, UInt16* node_index)
 	    p = btree_key_by_index(tree, buf, mid);
 	    if (!p)
 		HFSP_ERROR(-1, "record_init_key: unexpected error");
-	    p = readkey  (p, curr_key);
+	    p = readkey  (p, &curr_key);
 	    if (!p)
 		HFSP_ERROR(-1, "record_init_cat_key: unexpected error");
-	    comp = key_compare(curr_key, key);
+	    comp = key_compare(&curr_key, key);
 	    if (comp > 0)
 		start = mid + 1;
 	    else if (comp < 0)
@@ -635,17 +657,17 @@ static void record_print_key(hfsp_cat_key* key)
 {
     char buf[255]; // mh this _might_ overflow
     unicode_uni2asc(buf, &key->name, 255);
-    printf("parent cnid :    %ld\n",   key->parent_cnid);
+    printf("parent cnid :    %u\n",   key->parent_cnid);
     printf("name        :    %s\n", buf);
 }
 
 /* print permissions */
 static void record_print_perm(hfsp_perm* perm)
 {
-    printf("owner               :\t%ld\n",  perm->owner);
-    printf("group               :\t%ld\n",  perm->group);
-    printf("perm                :\t0x%lX\n",perm->mode);
-    printf("dev                 :\t%ld\n",  perm->dev);
+    printf("owner               :\t%u\n",  perm->owner);
+    printf("group               :\t%u\n",  perm->group);
+    printf("perm                :\t0x%X\n",perm->mode);
+    printf("dev                 :\t%u\n",  perm->dev);
 }
 
 /* print Directory info */
@@ -661,22 +683,22 @@ static void record_print_DInfo(DInfo* dinfo)
 static void record_print_DXInfo(DXInfo* xinfo)
 {
     printf(  "frScroll            :\t");    record_print_Point(&xinfo->frScroll);
-    printf("\nfrOpenChain         :\t%ld\n",  xinfo->frOpenChain);
+    printf("\nfrOpenChain         :\t%u\n",  xinfo->frOpenChain);
     printf(  "frUnused            :\t%d\n",   xinfo->frUnused);
     printf(  "frComment           :\t%d\n",   xinfo->frComment);
-    printf(  "frPutAway           :\t%ld\n",  xinfo->frPutAway);
+    printf(  "frPutAway           :\t%u\n",  xinfo->frPutAway);
 }
 
 static void record_print_folder(hfsp_cat_folder* folder)
 {
     printf("flags               :\t0x%X\n",	folder->flags);
-    printf("valence             :\t0x%lX\n",	folder->valence);
-    printf("id                  :\t%ld\n",	folder->id);
+    printf("valence             :\t0x%X\n",	folder->valence);
+    printf("id                  :\t%u\n",	folder->id);
     record_print_perm	(&folder->permissions);
     record_print_DInfo	(&folder->user_info);
     record_print_DXInfo	(&folder->finder_info);
-    printf("text_encoding       :\t0x%lX\n",	folder->text_encoding);
-    printf("reserved            :\t0x%lX\n",	folder->reserved);
+    printf("text_encoding       :\t0x%X\n",	folder->text_encoding);
+    printf("reserved            :\t0x%X\n",	folder->reserved);
 }
 
 /* print File info */
@@ -695,7 +717,7 @@ static void record_print_FXInfo(FXInfo* xinfo)
     printf(  "fdIconID            :\t%d\n",   xinfo->fdIconID);
     // xinfo -> fdUnused;
     printf(  "fdComment           :\t%d\n",   xinfo->fdComment);
-    printf(  "fdPutAway           :\t%ld\n",  xinfo->fdPutAway);
+    printf(  "fdPutAway           :\t%u\n",  xinfo->fdPutAway);
 }
 
 /* print folder entry */
@@ -704,13 +726,13 @@ static void record_print_FXInfo(FXInfo* xinfo)
 static void record_print_file(hfsp_cat_file* file)
 {
     printf("flags               :\t0x%X\n",	file->flags);
-    printf("reserved1           :\t0x%lX\n",	file->reserved1);
-    printf("id                  :\t%ld\n",	file->id);
+    printf("reserved1           :\t0x%X\n",	file->reserved1);
+    printf("id                  :\t%u\n",	file->id);
     record_print_perm	(&file->permissions);
     record_print_FInfo	(&file->user_info);
     record_print_FXInfo	(&file->finder_info);
-    printf("text_encoding       :\t0x%lX\n",	file->text_encoding);
-    printf("reserved            :\t0x%lX\n",	file->reserved2);
+    printf("text_encoding       :\t0x%X\n",	file->text_encoding);
+    printf("reserved            :\t0x%X\n",	file->reserved2);
     printf("Datafork:\n");
     volume_print_fork (&file->data_fork);
     printf("Rsrcfork:\n");
@@ -722,7 +744,7 @@ static void record_print_thread(hfsp_cat_thread* entry)
 {
     char buf[255]; // mh this _might_ overflow
     unicode_uni2asc(buf, &entry->nodeName, 255);
-    printf("parent cnid :\t%ld\n", entry->parentID);
+    printf("parent cnid :\t%u\n", entry->parentID);
     printf("name        :\t%s\n" , buf);
 }
 

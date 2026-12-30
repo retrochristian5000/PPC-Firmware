@@ -84,6 +84,7 @@ typedef struct hfs_mdb {
 } hfs_mdb_t;
 
 #define HFS_PLUS_SIGNATURE	0x482b		/* 'H+' */
+#define HFSX_SIGNATURE          0x4858          /* 'HX' */
 #define HFS_SIGNATURE		0x4244		/* HFS / embedded HFS+ */
 
 

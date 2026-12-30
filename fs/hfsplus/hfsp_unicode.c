@@ -15,7 +15,7 @@
 
 /* ISO-8859-1 -> unicode */
 static int
-asc2uni( unsigned char *ustr, const char *astr, int maxlen )
+asc2uni( UInt16 *ustr, const char *astr, int maxlen )
 {
 	int len;
 
@@ -23,30 +23,29 @@ asc2uni( unsigned char *ustr, const char *astr, int maxlen )
 		return 0;
 
 	for( len=0; *astr && len < maxlen-1 ; astr++, len++ ) {
-		*ustr++ = 0;
-		*ustr++ = *astr;
+		*ustr++ = (unsigned char)*astr;
 	}
-	ustr[0] = ustr[1] = 0;
+	*ustr = 0;
 	return len;
 }
 
 /* unicode -> ISO-8859-1 */
 static int
-uni2asc( char *astr, const unsigned char *ustr, int ustrlen, int maxlen )
+uni2asc( char *astr, const UInt16 *ustr, int ustrlen, int maxlen )
 {
 	int len;
 
 	if( maxlen <= 0 )
 		return 0;
 
-	for( len=0; ustrlen-- > 0 && len < maxlen-1 ; ustr += 2 ) {
+	for( len=0; ustrlen-- > 0 && len < maxlen-1 ; ustr++ ) {
 		/* might be unrepresentable (or too complicated for us) */
-		if( ustr[0] || !ustr[1] )
+		if (*ustr > 0xff || !*ustr)
 			continue;
-		if( ustr[1] < 0x20 || ustr[1] >= 0x7f )
+		if (*ustr < 0x20 || *ustr >= 0x7f)
 		    *astr++ = '?';
 		else
-		    *astr++ = ustr[1];
+		    *astr++ = *ustr;
 		len++;
 	}
 	*astr = 0;
@@ -56,13 +55,13 @@ uni2asc( char *astr, const unsigned char *ustr, int ustrlen, int maxlen )
 int
 unicode_asc2uni( hfsp_unistr255 *ustr, const char* astr )
 {
-	return ustr->strlen = asc2uni( (u8*)ustr->name, astr, 255 );
+	return ustr->strlen = asc2uni( ustr->name, astr, 255 );
 }
 
 int
 unicode_uni2asc(char *astr, const hfsp_unistr255 *ustr, int maxlen)
 {
-	return uni2asc( astr, (u8*)ustr->name, ustr->strlen, maxlen );
+	return uni2asc( astr, ustr->name, ustr->strlen, maxlen );
 }
 
 /* The following code is almost as published by Apple, only

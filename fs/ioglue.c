@@ -41,6 +41,8 @@ get_hfs_vol_name( int fd, char *buf, int size )
 		buf[n] = 0;
 	} else if( hfs_get_ushort(mdb->drSigWord) == HFS_PLUS_SIGNATURE ) {
 		strncpy( buf, "Unembedded HFS+", size );
+	} else if (hfs_get_ushort(mdb->drSigWord) == HFSX_SIGNATURE) {
+		strncpy(buf, "HFSX", size);
 	} else {
 		strncpy( buf, "Error", size );
 	}
@@ -79,10 +81,10 @@ os_seek( int fd, unsigned long blknum, int blksize_bits )
 	return blknum;
 }
 
-void
+int
 os_seek_offset( int fd, long long offset )
 {
-	seek_io(fd, offset);
+	return seek_io(fd, offset);
 }
 
 int

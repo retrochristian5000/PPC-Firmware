@@ -1,0 +1,50 @@
+name: HFS+ and HFSX firmware compatibility
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'fs/hfsplus/**'
+      - 'fs/os.h'
+      - 'fs/ioglue.c'
+      - 'fs/hfs_mdb.h'
+      - 'packages/mac-parts.c'
+      - 'tests/test-hfsx-policy.py'
+      - 'tests/test-ppc-hfsplus-open.py'
+      - '.github/workflows/hfsx-compatibility.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: read
+jobs:
+  reader:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: python3 tests/test-hfsx-policy.py
+  firmware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: ghcr.io/retrochristian5000/ppc-firmware-builder:sha-d75c8c5
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install disposable-media test tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends python3 xorriso qemu-system-ppc
+      - name: Configure and build PowerPC firmware
+        run: |
+          mkdir build-hfsx
+          (cd build-hfsx && CROSS_COMPILE=powerpc-linux-gnu- ../config/scripts/switch-arch qemu-ppc)
+          make -C build-hfsx/obj-ppc -j2
+      - name: Verify HFS+ and case-folded HFSX in QEMU
+        run: |
+          python3 tests/test-ppc-hfsplus-open.py build-hfsx/obj-ppc/openbios-qemu.elf
+          python3 tests/test-ppc-hfsplus-open.py build-hfsx/obj-ppc/openbios-qemu.elf --hfsx

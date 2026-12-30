@@ -43,7 +43,7 @@ run-checks
 '''.strip().splitlines()
 
 
-def make_volume(directory, xorriso):
+def make_volume(directory, xorriso, hfsx=False):
     src = directory / "tree"
     system = src / "System Folder"
     system.mkdir(parents=True)
@@ -67,6 +67,17 @@ def make_volume(directory, xorriso):
             start, size = struct.unpack_from(">II", entry, 8)
             data = hybrid[start * 512:(start + size) * 512]
             assert data[1024:1026] == b"H+", "expected a native HFS+ volume"
+            if hfsx:
+                # HFSX v5 with case-folded ordering retains the HFS+ tree
+                # ordering. Update both volume headers and catalog ordering.
+                data = bytearray(data)
+                blocksize, blocks = struct.unpack_from(">II", data, 1024+40)
+                catalog = struct.unpack_from(">I", data, 1024+272+16)[0] * blocksize
+                backup = blocksize * blocks - 1024
+                assert data[backup:backup+2] == b"H+"
+                for header in (1024, backup):
+                    struct.pack_into(">HH", data, header, 0x4858, 5)
+                data[catalog+14+37] = 0xcf
             disk = directory / "test.raw"
             disk.write_bytes(data)
             return disk
@@ -79,10 +90,11 @@ def main():
     parser.add_argument("--qemu", default="qemu-system-ppc")
     parser.add_argument("--xorriso", default="xorriso")
     parser.add_argument("--data-dir", type=Path)
+    parser.add_argument("--hfsx", action="store_true", help="test a case-folded HFSX v5 volume")
     args = parser.parse_args()
 
     with tempfile.TemporaryDirectory(prefix="openbios-hfsplus-") as temp:
-        disk = make_volume(Path(temp), args.xorriso)
+        disk = make_volume(Path(temp), args.xorriso, args.hfsx)
         command = [args.qemu]
         if args.data_dir:
             command += ["-L", str(args.data_dir)]
@@ -120,7 +132,7 @@ def main():
                 vm.terminate()
                 vm.wait(timeout=5)
 
-    print("OpenBIOS HFS+ paths, ROM lookup, and repeated opens: passed")
+    print(f"OpenBIOS {'HFSX' if args.hfsx else 'HFS+'} paths, ROM lookup, and repeated opens: passed")
 
 
 if __name__ == "__main__":

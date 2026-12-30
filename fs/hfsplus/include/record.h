@@ -28,6 +28,7 @@
 
 /* Compare two cat_keys ... */
 extern int record_key_compare(void* k1, void* k2);
+extern int record_key_compare_binary(void* k1, void* k2);
 
 /* Compare two extent_keys ... */
 extern int record_extent_key_compare(void* k1, void* k2);

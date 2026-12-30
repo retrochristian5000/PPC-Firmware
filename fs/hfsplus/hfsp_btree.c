@@ -69,7 +69,7 @@ static void* btree_readhead(btree_head* head, void *p)
         head->reserved1	    = bswabU16_inc(p);
         head->clump_size    = bswabU32_inc(p);
         head->btree_type    = bswabU8_inc(p);
-        head->reserved2	    = bswabU8_inc(p);
+        head->key_compare_type = bswabU8_inc(p);
         head->attributes    = bswabU32_inc(p);
 	    // skip reserved bytes
 	q=((UInt32*) p);
@@ -235,7 +235,8 @@ static int btree_init(btree* bt, volume* vol, hfsp_fork_raw* fork)
 	    bt->blkpernode != node_size)
 	return -1;  // should never happen ...
 
-    node_cache_init(&bt->cache, bt, bt->head.depth + EXTRA_CACHESIZE);
+    if (node_cache_init(&bt->cache, bt, bt->head.depth + EXTRA_CACHESIZE))
+        return -1;
 
     // Allocate buffer
     // bt->buf = malloc(node_size);
@@ -254,11 +255,21 @@ void btree_reset(btree* bt)
 /** Intialize catalog btree */
 int btree_init_cat(btree* bt, volume* vol, hfsp_fork_raw* fork)
 {
-    int result = btree_init(bt,vol,fork);	// super (...)
-    bt->cnid  = HFSP_CAT_CNID;
+    bt->cnid = HFSP_CAT_CNID;
     bt->kcomp = record_key_compare;
     bt->kread = record_readkey;
-    return result;
+    if (btree_init(bt, vol, fork))
+        return -1;
+    if (vol->vol.signature == HFSX_VOLHEAD_SIG) {
+        if (bt->head.key_compare_type == HFSP_BINARY_COMPARE)
+            bt->kcomp = record_key_compare_binary;
+        else if (bt->head.key_compare_type != HFSP_CASE_FOLDING) {
+            btree_close(bt);
+            btree_reset(bt);
+            return -1;
+        }
+    }
+    return 0;
 }
 
 /** Intialize catalog btree */
@@ -307,19 +318,19 @@ void btree_printhead(btree_head* head)
 {
     UInt32 attr;
     printf("  depth       : %#X\n",  head->depth);
-    printf("  root        : %#lX\n", head->root);
-    printf("  leaf_count  : %#lX\n", head->leaf_count);
-    printf("  leaf_head   : %#lX\n", head->leaf_head);
-    printf("  leaf_tail   : %#lX\n", head->leaf_tail);
+    printf("  root        : %#X\n", head->root);
+    printf("  leaf_count  : %#X\n", head->leaf_count);
+    printf("  leaf_head   : %#X\n", head->leaf_head);
+    printf("  leaf_tail   : %#X\n", head->leaf_tail);
     printf("  node_size   : %#X\n",  head->node_size);
     printf("  max_key_len : %#X\n",  head->max_key_len);
-    printf("  node_count  : %#lX\n", head->node_count);
-    printf("  free_nodes  : %#lX\n", head->free_nodes);
+    printf("  node_count  : %#X\n", head->node_count);
+    printf("  free_nodes  : %#X\n", head->free_nodes);
     printf("  reserved1   : %#X\n",  head->reserved1);
-    printf("  clump_size  : %#lX\n", head->clump_size);
+    printf("  clump_size  : %#X\n", head->clump_size);
     printf("  btree_type  : %#X\n",  head->btree_type);
     attr = head->attributes;
-    printf("  reserved2   : %#X\n",  head->reserved2);
+    printf("  key compare : %#X\n",  head->key_compare_type);
     if (attr & HFSPLUS_BAD_CLOSE)
         printf(" HFSPLUS_BAD_CLOSE *** ");
     else
@@ -345,8 +356,8 @@ void btree_print(btree* bt)
     btree_printhead(&bt->head);
 
     node = &bt->node;
-    printf("next     : %#lX\n", node->next);
-    printf("prev     : %#lX\n", node->prev);
+    printf("next     : %#X\n", node->next);
+    printf("prev     : %#X\n", node->prev);
     printf("height   : %#X\n",  node->height);
     printf("num_rec  : %#X\n",  node->num_rec);
     printf("reserved : %#X\n",  node->reserved);

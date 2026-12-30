@@ -30,7 +30,12 @@
 
 #define HFSP_BLOCKSZ            512	/* A sector for Apple is always 512 bytes */
 #define HFSP_BLOCKSZ_BITS       9	/* 1<<9 == 512  */
-#define	HFSP_VOLHEAD_SIG	0x482B	/* 'H+'	*/
+#define HFSP_VOLHEAD_SIG  0x482B /* 'H+' */
+#define HFSX_VOLHEAD_SIG  0x4858 /* 'HX' */
+#define HFSP_VERSION      4
+#define HFSX_VERSION      5
+#define HFSP_CASE_FOLDING 0xCF
+#define HFSP_BINARY_COMPARE 0xBC
 
 /* HFS+ includes POSIX permissions , although marked as reserved they will be
  * used as such. Is ignored by MacOS 8-9 but probably not by MacOS X.
@@ -68,8 +73,8 @@ typedef struct {
  * at the second to last block of the disk.
  */
 typedef struct hfsp_vh {
-        UInt16         signature;   // must be HFSPLUS_VOLHEAD_SIG 'H+'
-        UInt16         version;     // currently 4, ignored
+        UInt16         signature;   // H+ or HX
+        UInt16         version;     // 4 for H+, 5 for HX
         UInt32         attributes;  // See bit constants below
         UInt32         last_mount_vers;
                 // Use a registered creator code here (what do we use ?)
@@ -178,7 +183,7 @@ typedef struct {
          // ignored my MacOS used by ?
         UInt8	       btree_type;
          // always 0 for HFS+
-        UInt8	       reserved2;
+        UInt8	       key_compare_type; /* catalog ordering on HFSX */
         UInt32         attributes;
 	 // see below
         UInt32         reserved3[16];
